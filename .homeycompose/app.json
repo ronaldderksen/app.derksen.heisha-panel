@@ -1,0 +1,30 @@
+{
+  "id": "app.derksen.virtualthermostat",
+  "version": "1.0.0",
+  "compatibility": ">=12.4.0",
+  "sdk": 3,
+  "runtime": "nodejs",
+  "platforms": [
+    "local"
+  ],
+  "name": {
+    "en": "Virtual Thermostat"
+  },
+  "description": {
+    "en": "Virtual Thermostat"
+  },
+  "category": [
+    "climate"
+  ],
+  "permissions": [],
+  "images": {
+    "small": "/assets/images/small.png",
+    "large": "/assets/images/large.png",
+    "xlarge": "/assets/images/xlarge.png"
+  },
+  "author": {
+    "name": "Ronald Derksen",
+    "email": "ronald@derksen-it.nl"
+  },
+  "brandColor": "#216b87"
+}
