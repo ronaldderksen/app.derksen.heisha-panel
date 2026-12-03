@@ -1,11 +1,13 @@
 {
   "name": {
-    "en": "Virtual thermostat",
-    "nl": "Virtuele thermostaat"
+    "en": "Virtual thermostat"
   },
   "class": "thermostat",
   "capabilities": [
-    "target_temperature"
+    "onoff",
+    "target_temperature",
+    "measure_temperature",
+    "temperature_sensor_name"
   ],
   "capabilitiesOptions": {
     "target_temperature": {

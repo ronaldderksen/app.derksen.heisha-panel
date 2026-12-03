@@ -1,0 +1,713 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const helpers = require('../lib/temperature');
+const heatingHelpers = require('../lib/heating');
+
+function fixture() {
+  const sensors = new Map();
+  const timers = new Map();
+  const writes = [];
+  const logs = [];
+  const errors = [];
+  class Device {
+    constructor() {
+      this.values = { target_temperature: 22.5 };
+      this.capabilities = new Set(['target_temperature']);
+      this.store = {};
+      this.homey = {
+        app: { getDevicesApi: async () => (this.devicesApi ||= { getDevice: async ({ id }) => {
+          if (!sensors.has(id)) throw new Error('Missing sensor');
+          return sensors.get(id);
+        }, setCapabilityValue: async ({ deviceId, capabilityId = 'onoff', value }) => {
+          const output = sensors.get(deviceId);
+          if (output.failWrites) throw new Error('Output write failed');
+          writes.push({ deviceId, value, ...(capabilityId === 'onoff' ? {} : { capabilityId }) });
+          output.capabilitiesObj[capabilityId].value = value;
+        } }) },
+        setTimeout: fn => { const id = {}; timers.set(id, fn); return id; },
+        clearTimeout: id => timers.delete(id),
+      };
+    }
+    registerCapabilityListener(id, listener) { this.listeners ||= {}; this.listeners[id] = listener; }
+    getCapabilityValue(id) { return this.values[id]; }
+    async setCapabilityValue(id, value) { this.values[id] = value; }
+    hasCapability(id) { return this.capabilities.has(id); }
+    async addCapability(id) { this.capabilities.add(id); }
+    getStoreValue(id) { return this.store[id]; }
+    async setStoreValue(id, value) { this.store[id] = value; }
+    async setWarning(message) { this.warning = message; }
+    async unsetWarning() { this.warning = null; }
+    getName() { return 'Living room thermostat'; }
+    log(message) { logs.push(message); }
+    error(message) { errors.push(message); }
+  }
+  const context = {
+    process: {
+      stdout: { write: line => logs.push(line.replace(/\n$/, '')) },
+      stderr: { write: line => errors.push(line.replace(/\n$/, '')) },
+    },
+    module: { exports: {} },
+    require: id => id === 'homey' ? { Device } : id.endsWith('/heating') ? heatingHelpers : helpers,
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../drivers/virtual-thermostat/device'), 'utf8'), context);
+  function sensor(id, value, units = '°C') {
+    const result = {
+      id, name: id, available: true, capabilities: ['measure_temperature'],
+      capabilitiesObj: { measure_temperature: { value, units } },
+      subscriptions: [],
+      makeCapabilityInstance(capability, listener) {
+        const subscription = {
+          listener, destroyed: false,
+          once(event, callback) { if (event === 'destroy') this.onDestroy = callback; },
+          destroy() {
+            if (this.destroyed) return;
+            this.destroyed = true;
+            this.onDestroy?.();
+          },
+        };
+        this.subscriptions.push(subscription);
+        return subscription;
+      },
+    };
+    sensors.set(id, result);
+    return result;
+  }
+  function heater(id, onoff = false) {
+    const output = { id, name: id, class: 'heater', capabilities: ['onoff'], capabilitiesObj: { onoff: { value: onoff, type: 'boolean', setable: true } } };
+    sensors.set(id, output);
+    return output;
+  }
+  return { device: new context.module.exports(), sensor, sensors, timers, heater, writes, logs, errors };
+}
+
+async function configureAndRefresh(device, sensorId, heating) {
+  await device.configure(sensorId, heating);
+  await device.refreshTemperature();
+}
+
+async function selectAndRefresh(device, sensorId) {
+  await device.selectTemperatureSensor(sensorId);
+  await device.refreshTemperature();
+}
+
+test('validates readings without converting missing values to zero', () => {
+  for (const value of [null, undefined, '20', NaN, Infinity]) {
+    assert.equal(helpers.temperatureInCelsius(value), null);
+  }
+  assert.equal(helpers.temperatureInCelsius(0), 0);
+  assert.equal(helpers.temperatureInCelsius(68, '°F'), 20);
+  assert.equal(helpers.isTemperatureSensor({ driverId: 'homey:app:app.derksen.virtualthermostat:virtual-thermostat', capabilities: ['measure_temperature'] }), false);
+});
+
+test('migrates existing thermostats and preserves target temperature', async () => {
+  const { device } = fixture();
+  await device.onInit();
+  assert.equal(device.values.target_temperature, 22.5);
+  assert.equal(device.hasCapability('measure_temperature'), true);
+  assert.equal(device.hasCapability('temperature_sensor_name'), true);
+  assert.equal(device.values.measure_temperature, null);
+  assert.equal(device.values.temperature_sensor_name, 'Not selected');
+  await device.onUninit();
+});
+
+test('mirrors snapshots and live updates, and ignores previous sensor events', async () => {
+  const { device, sensor, timers } = fixture();
+  const first = sensor('Living room', 18);
+  sensor('Bedroom', 68, '°F');
+  await device.onInit();
+  await selectAndRefresh(device, 'Living room');
+  assert.equal(device.values.measure_temperature, 18);
+  const old = first.subscriptions[0];
+  old.listener(0);
+  await device.work;
+  assert.equal(device.values.measure_temperature, 0);
+  await selectAndRefresh(device, 'Bedroom');
+  old.listener(99);
+  await device.work;
+  assert.equal(device.values.measure_temperature, 20);
+  assert.equal(device.values.temperature_sensor_name, 'Bedroom');
+  assert.equal(old.destroyed, true);
+  await device.onUninit();
+  assert.equal(timers.size, 0);
+});
+
+test('reselecting the same sensor retains working live updates', async () => {
+  const { device, sensor } = fixture();
+  const source = sensor('Room', 18);
+  await device.onInit();
+  await selectAndRefresh(device, 'Room');
+  await selectAndRefresh(device, 'Room');
+  source.subscriptions.at(-1).listener(21);
+  await device.work;
+  assert.equal(device.values.measure_temperature, 21);
+  await device.onUninit();
+});
+
+test('clears invalid, unavailable and deleted sensor readings, then recovers', async () => {
+  const { device, sensor, sensors } = fixture();
+  const source = sensor('Room', 18);
+  await device.onInit();
+  await selectAndRefresh(device, 'Room');
+  source.subscriptions.at(-1).listener(null);
+  await device.work;
+  assert.equal(device.values.measure_temperature, null);
+  assert.ok(device.warning);
+  source.available = false;
+  await device.refreshTemperature();
+  assert.equal(device.values.measure_temperature, null);
+  source.available = true;
+  source.capabilitiesObj.measure_temperature.value = 19;
+  await device.refreshTemperature();
+  assert.equal(device.values.measure_temperature, 19);
+  assert.equal(device.warning, null);
+  sensors.delete('Room');
+  await device.refreshTemperature();
+  assert.equal(device.values.measure_temperature, null);
+  assert.ok(device.warning);
+  await selectAndRefresh(device, '');
+  assert.equal(device.store.thermostat_configuration.sensorId, '');
+  assert.equal(device.values.temperature_sensor_name, 'Not selected');
+  await device.onUninit();
+});
+
+
+test('restores a stored sensor on restart and initializes a new setpoint', async () => {
+  const { device, sensor } = fixture();
+  sensor('Room', 19.5);
+  device.store.temperature_sensor_id = 'Room';
+  device.values.target_temperature = null;
+  await device.onInit();
+  assert.equal(device.values.target_temperature, 20);
+  assert.equal(device.values.measure_temperature, 19.5);
+  assert.equal(device.values.temperature_sensor_name, 'Room');
+  await device.onUninit();
+});
+
+function heatingSettings(quickId = 'quick', slowId = 'slow') {
+  return {
+    quick: { deviceId: quickId, zoneId: '', onOffset: -1, offOffset: -0.2 },
+    slow: { deviceId: slowId, zoneId: '' },
+  };
+}
+
+test('Quick heat follows live readings, preserves state in the band, and never controls Slow heat', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  const source = sensor('Room', 18);
+  heater('quick');
+  heater('slow');
+  await device.onInit();
+  device.values.target_temperature = 20;
+  await configureAndRefresh(device, 'Room', heatingSettings());
+  assert.deepEqual(writes, [{ deviceId: 'quick', value: true }]);
+  for (const temperature of [19, 19.5, 19.8]) {
+    source.subscriptions.at(-1).listener(temperature);
+    await device.work;
+  }
+  assert.equal(writes.length, 1);
+  source.subscriptions.at(-1).listener(19.9);
+  await device.work;
+  assert.deepEqual(writes.at(-1), { deviceId: 'quick', value: false });
+  assert.ok(writes.every(write => write.deviceId !== 'slow'));
+  await device.onUninit();
+});
+
+test('a changed setpoint immediately recalculates Quick heat and duplicate requests are skipped', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 19.5);
+  heater('quick');
+  await device.onInit();
+  device.values.target_temperature = 20;
+  await configureAndRefresh(device, 'Room', heatingSettings('quick', ''));
+  assert.equal(writes.length, 0);
+  await device.listeners.target_temperature(22);
+  assert.equal(writes.at(-1).value, true);
+  await device.listeners.target_temperature(22);
+  assert.equal(writes.length, 1);
+  await device.listeners.target_temperature(18);
+  assert.equal(writes.at(-1).value, false);
+  await device.onUninit();
+});
+
+test('invalid readings switch Quick heat off and failures are retried on refresh', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  const source = sensor('Room', 18);
+  const output = heater('quick');
+  await device.onInit();
+  await configureAndRefresh(device, 'Room', heatingSettings('quick', ''));
+  assert.equal(writes.at(-1).value, true);
+  output.failWrites = true;
+  source.subscriptions.at(-1).listener(null);
+  await device.work;
+  assert.ok(device.warning);
+  assert.equal(output.capabilitiesObj.onoff.value, true);
+  output.failWrites = false;
+  source.capabilitiesObj.measure_temperature.value = null;
+  await device.refreshTemperature();
+  assert.equal(writes.at(-1).value, false);
+  await device.onUninit();
+});
+
+test('changing Quick heat stores the new output and the next refresh controls only that output', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 18);
+  const old = heater('quick');
+  heater('replacement');
+  heater('slow');
+  await device.onInit();
+  await configureAndRefresh(device, 'Room', heatingSettings());
+  await device.configure('Room', heatingSettings('replacement'));
+  assert.deepEqual(writes, [{ deviceId: 'quick', value: true }]);
+  await device.refreshTemperature();
+  assert.deepEqual(writes.at(-1), { deviceId: 'replacement', value: true });
+  assert.equal(old.capabilitiesObj.onoff.value, true);
+  assert.equal(device.store.thermostat_configuration.heating.slow.deviceId, 'slow');
+  const count = writes.length;
+  await device.configure('Room', heatingSettings('', 'slow'));
+  await device.refreshTemperature();
+  assert.equal(writes.length, count);
+  await device.onUninit();
+});
+
+test('invalid heater selections do not replace saved configuration or switch outputs', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 18);
+  heater('quick');
+  const light = heater('light');
+  light.class = 'light';
+  await device.onInit();
+  await configureAndRefresh(device, 'Room', heatingSettings('quick', ''));
+  const saved = device.store.thermostat_configuration;
+  await assert.rejects(device.configure('Room', heatingSettings('light', '')));
+  assert.equal(device.store.thermostat_configuration, saved);
+  assert.equal(writes.length, 1);
+  await device.onUninit();
+});
+
+test('stored heating settings and sensor selection are restored after restart', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 18);
+  heater('quick');
+  heater('slow');
+  device.store.thermostat_configuration = { sensorId: 'Room', heating: heatingSettings() };
+  await device.onInit();
+  assert.deepEqual(writes, [{ deviceId: 'quick', value: true }]);
+  assert.equal(device.heating.slow.deviceId, 'slow');
+  await device.onUninit();
+});
+
+test('a write failure on the previous heater does not block saving a replacement', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 18);
+  const old = heater('quick');
+  heater('replacement');
+  await device.onInit();
+  await configureAndRefresh(device, 'Room', heatingSettings('quick', ''));
+  old.failWrites = true;
+  await device.configure('Room', heatingSettings('replacement', ''));
+  assert.equal(device.heating.quick.deviceId, 'replacement');
+  assert.equal(device.store.thermostat_configuration.heating.quick.deviceId, 'replacement');
+  assert.equal(writes.length, 1);
+  await device.refreshTemperature();
+  assert.deepEqual(writes.at(-1), { deviceId: 'replacement', value: true });
+  await device.onUninit();
+});
+
+test('Slow heat stores sub-capability choices, skips matching outputs and rejects wrong controls', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 18);
+  const output = heater('slow');
+  output.capabilities.push('onoff.zone', 'target_temperature');
+  output.capabilitiesObj['onoff.zone'] = { type: 'boolean', setable: true, value: true };
+  output.capabilitiesObj.target_temperature = { type: 'number', setable: true, units: 'K', value: -5 };
+  await device.onInit();
+  const settings = heatingSettings('', 'slow');
+  settings.slow.onoffCapability = 'onoff.zone';
+  settings.slow.temperatureCapability = 'target_temperature';
+  await configureAndRefresh(device, 'Room', settings);
+  assert.equal(device.store.thermostat_configuration.heating.slow.onoffCapability, 'onoff.zone');
+  assert.equal(device.store.thermostat_configuration.heating.slow.temperatureCapability, 'target_temperature');
+  assert.deepEqual(writes, []);
+  await assert.rejects(device.configure('Room', { ...settings, slow: { ...settings.slow, onoffCapability: 'onoff.missing' } }));
+  output.capabilitiesObj.target_temperature.setable = false;
+  await assert.rejects(device.configure('Room', settings));
+  assert.deepEqual(writes, []);
+  await device.onUninit();
+});
+
+test('Slow heat supports a temperature-only device when on/off is disabled', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 18);
+  const output = heater('slow');
+  output.capabilities = ['target_temperature'];
+  output.capabilitiesObj = { target_temperature: { type: 'number', setable: true, units: '°C', value: 20 } };
+  await device.onInit();
+  const settings = heatingSettings('', 'slow');
+  settings.slow.onoffCapability = '';
+  settings.slow.temperatureCapability = 'target_temperature';
+  await configureAndRefresh(device, 'Room', settings);
+  assert.equal(device.heating.slow.temperatureCapability, 'target_temperature');
+  assert.deepEqual(writes, []);
+  await device.onUninit();
+});
+
+function slowZoneSettings() {
+  const settings = heatingSettings('', 'slow');
+  settings.slow.onoffCapability = 'onoff.zone';
+  settings.slow.temperatureCapability = 'target_temperature';
+  return settings;
+}
+
+function zoneHeater(heater) {
+  const output = heater('slow', true);
+  output.capabilities.push('onoff.zone', 'onoff.tank', 'target_temperature');
+  output.capabilitiesObj['onoff.zone'] = { type: 'boolean', setable: true, value: false };
+  output.capabilitiesObj['onoff.tank'] = { type: 'boolean', setable: true, value: true };
+  output.capabilitiesObj.target_temperature = { type: 'number', setable: true, units: 'K', value: -5 };
+  return output;
+}
+
+test('Slow heat controls only the selected switch below and above its range, preserving state inside', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  const source = sensor('Room', 19.7);
+  const output = zoneHeater(heater);
+  await device.onInit();
+  device.values.target_temperature = 20;
+  await configureAndRefresh(device, 'Room', slowZoneSettings());
+  assert.deepEqual(writes, [{ deviceId: 'slow', capabilityId: 'onoff.zone', value: true }]);
+  for (const value of [19.8, 20, 20.2]) {
+    source.subscriptions.at(-1).listener(value);
+    await device.work;
+  }
+  assert.equal(writes.length, 1);
+  source.subscriptions.at(-1).listener(20.21);
+  await device.work;
+  assert.equal(writes.at(-1).value, false);
+  source.subscriptions.at(-1).listener(20);
+  await device.work;
+  assert.equal(writes.length, 2);
+  source.subscriptions.at(-1).listener(19.79);
+  await device.work;
+  assert.equal(writes.at(-1).value, true);
+  assert.equal(output.capabilitiesObj.onoff.value, true);
+  assert.equal(output.capabilitiesObj['onoff.tank'].value, true);
+  assert.equal(output.capabilitiesObj.target_temperature.value, -5);
+  assert.ok(writes.every(write => write.capabilityId === 'onoff.zone'));
+  await device.onUninit();
+});
+
+test('Slow heat reacts to target changes, shuts off on missing readings, and retries rejected writes', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  const source = sensor('Room', 20);
+  const output = zoneHeater(heater);
+  await device.onInit();
+  device.values.target_temperature = 20;
+  await configureAndRefresh(device, 'Room', slowZoneSettings());
+  assert.equal(writes.length, 0);
+  await device.listeners.target_temperature(21);
+  assert.equal(writes.at(-1).value, true);
+  output.failWrites = true;
+  source.subscriptions.at(-1).listener(null);
+  await device.work;
+  assert.ok(device.warning);
+  assert.equal(output.capabilitiesObj['onoff.zone'].value, true);
+  output.failWrites = false;
+  source.capabilitiesObj.measure_temperature.value = null;
+  await device.refreshTemperature();
+  assert.deepEqual(writes.at(-1), { deviceId: 'slow', capabilityId: 'onoff.zone', value: false });
+  await device.onUninit();
+});
+
+test('disabling Slow heat only saves settings and leaves the previous control untouched', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  const source = sensor('Room', 18);
+  const output = zoneHeater(heater);
+  await device.onInit();
+  await configureAndRefresh(device, 'Room', slowZoneSettings());
+  const settings = slowZoneSettings();
+  settings.slow.onoffCapability = '';
+  await device.configure('Room', settings);
+  assert.equal(writes.length, 1);
+  assert.equal(output.capabilitiesObj['onoff.zone'].value, true);
+  source.subscriptions.at(-1).listener(30);
+  await device.work;
+  assert.equal(writes.length, 1);
+  await device.onUninit();
+});
+
+test('adds an enabled thermostat switch for existing devices and preserves a saved off state', async () => {
+  const first = fixture();
+  await first.device.onInit();
+  assert.equal(first.device.hasCapability('onoff'), true);
+  assert.equal(first.device.values.onoff, true);
+  await first.device.onUninit();
+  const second = fixture();
+  second.device.values.onoff = false;
+  second.sensor('Room', 30);
+  const quick = second.heater('quick', true);
+  const slow = zoneHeater(second.heater);
+  slow.capabilitiesObj['onoff.zone'].value = true;
+  const heating = slowZoneSettings();
+  heating.quick.deviceId = 'quick';
+  second.device.store.thermostat_configuration = { sensorId: 'Room', heating };
+  await second.device.onInit();
+  assert.equal(second.device.values.onoff, false);
+  assert.deepEqual(second.writes, []);
+  assert.equal(quick.capabilitiesObj.onoff.value, true);
+  assert.equal(slow.capabilitiesObj['onoff.zone'].value, true);
+  await second.device.onUninit();
+});
+
+test('switching thermostat off or on sends no commands; off blocks both heating stages', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  const source = sensor('Room', 18);
+  heater('quick');
+  zoneHeater(heater);
+  const heating = slowZoneSettings();
+  heating.quick.deviceId = 'quick';
+  await device.onInit();
+  await configureAndRefresh(device, 'Room', heating);
+  assert.equal(writes.length, 2);
+  await device.listeners.onoff(false);
+  assert.equal(writes.length, 2);
+  source.capabilitiesObj.measure_temperature.value = 30;
+  source.subscriptions.at(-1).listener(30);
+  await device.work;
+  await device.listeners.target_temperature(10);
+  await device.refreshTemperature();
+  source.subscriptions.at(-1).listener(null);
+  await device.work;
+  assert.equal(writes.length, 2);
+  await device.listeners.onoff(true);
+  assert.equal(writes.length, 2);
+  source.subscriptions.at(-1).listener(30);
+  await device.work;
+  assert.deepEqual(writes.slice(-2).map(write => write.value), [false, false]);
+  await device.onUninit();
+});
+
+test('changing or removing heating selections while thermostat is off sends no commands', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 18);
+  heater('quick');
+  zoneHeater(heater);
+  const heating = slowZoneSettings();
+  heating.quick.deviceId = 'quick';
+  await device.onInit();
+  await configureAndRefresh(device, 'Room', heating);
+  await device.listeners.onoff(false);
+  const before = writes.length;
+  await configureAndRefresh(device, 'Room', heatingSettings('', ''));
+  assert.equal(writes.length, before);
+  await device.onUninit();
+});
+
+test('toggling the thermostat invalidates an output request still fetching its device', async () => {
+  const { device, heater, writes } = fixture();
+  heater('quick', true);
+  await device.onInit();
+  const originalApi = await device.homey.app.getDevicesApi();
+  let release;
+  let started;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const fetching = new Promise(resolve => { started = resolve; });
+  device.homey.app.getDevicesApi = async () => ({
+    ...originalApi,
+    getDevice: async options => {
+      started();
+      await waiting;
+      return originalApi.getDevice(options);
+    },
+  });
+  const pendingWrite = device.writeHeatingOutput('quick', false);
+  await fetching;
+  await device.listeners.onoff(false);
+  await device.listeners.onoff(true);
+  release();
+  await pendingWrite;
+  assert.deepEqual(writes, []);
+  await device.onUninit();
+});
+
+test('heating actions log one concise line per successful command with its reason and no repeated unchanged output', async () => {
+  const { device, sensor, heater, logs } = fixture();
+  sensor('Room', 18);
+  heater('quick');
+  await device.onInit();
+  device.values.target_temperature = 20;
+  await configureAndRefresh(device, 'Room', heatingSettings('quick', ''));
+  const commands = () => logs.filter(line => line.includes('onoff ->'));
+  assert.equal(commands().length, 1);
+  assert.match(commands()[0], /quick: onoff -> on/);
+  assert.match(commands()[0], /Quick heat: room 18 °C, target 20 °C, range 19 to 19.8 °C/);
+  await device.refreshTemperature();
+  assert.equal(commands().length, 1);
+  assert.ok(logs.some(line => line.includes('Settings saved: room sensor Room; Quick heat quick')));
+  assert.ok(logs.every(line => typeof line === 'string' && !/[\r\n]/.test(line)));
+  assert.ok(!logs.some(line => line.includes('capabilitiesObj') || line.includes('Selected device details')));
+  await device.onUninit();
+});
+
+test('switching and target changes are logged while disabled without sending any output commands', async () => {
+  const { device, logs, writes } = fixture();
+  await device.onInit();
+  await device.listeners.onoff(false);
+  await device.listeners.target_temperature(19);
+  await device.listeners.onoff(true);
+  assert.ok(logs.some(line => line.includes('Thermostat off; automatic control paused; no output commands sent')));
+  assert.ok(logs.some(line => line.includes('Target temperature set to 19 °C; thermostat off, outputs unchanged')));
+  assert.ok(logs.some(line => line.includes('Thermostat on; control resumes on the next update; no output commands sent')));
+  assert.deepEqual(writes, []);
+  await device.onUninit();
+});
+
+test('failed output writes log one-line errors and are never logged as successful commands', async () => {
+  const { device, sensor, heater, logs, errors } = fixture();
+  sensor('Room', 18);
+  const output = heater('quick');
+  output.failWrites = true;
+  device.getName = () => 'Thermostat\nLiving room';
+  await device.onInit();
+  await configureAndRefresh(device, 'Room', heatingSettings('quick', ''));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /Quick heat output quick \/ onoff: Output write failed/);
+  assert.ok(!logs.some(line => line.includes('onoff ->')));
+  assert.ok([...logs, ...errors].every(line => !/[\r\n]/.test(line)));
+  await device.onUninit();
+});
+
+test('activity log uses only a timestamp, thermostat name and message without Homey logger prefixes', async () => {
+  const { device, logs, errors } = fixture();
+  device.log = device.error = () => { throw new Error('SDK logger should not be used'); };
+  device.logAction('Started; thermostat on, target 20 °C');
+  device.logFailure('Output failed:', new Error('Device unavailable'));
+  assert.match(logs[0], /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[Living room thermostat\] Started; thermostat on, target 20 °C$/);
+  assert.match(errors[0], /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[Living room thermostat\] ERROR: Output failed: Device unavailable$/);
+  assert.ok([...logs, ...errors].every(line => !/\[(log|ManagerDrivers|Driver:|Device:)/.test(line)));
+});
+
+test('Save only stores settings even when the previous Slow heat control rejects writes', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 18);
+  const output = zoneHeater(heater);
+  await device.onInit();
+  await device.configure('Room', slowZoneSettings());
+  await device.refreshTemperature();
+  output.failWrites = true;
+  const previousWrites = writes.length;
+  const settings = slowZoneSettings();
+  settings.slow.onoffCapability = 'onoff.tank';
+  await device.configure('Room', settings);
+  assert.equal(device.store.thermostat_configuration.heating.slow.onoffCapability, 'onoff.tank');
+  assert.equal(writes.length, previousWrites);
+});
+
+test('Save sends no commands to new outputs and control starts only on a later refresh', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 18);
+  heater('quick');
+  zoneHeater(heater);
+  await device.onInit();
+  const settings = slowZoneSettings();
+  settings.quick.deviceId = 'quick';
+  const temperatureBefore = device.values.measure_temperature;
+  const warningBefore = device.warning;
+  await device.configure('Room', settings);
+  assert.deepEqual(writes, []);
+  assert.equal(device.values.measure_temperature, temperatureBefore);
+  assert.equal(device.warning, warningBefore);
+  assert.equal(device.store.thermostat_configuration.heating.quick.deviceId, 'quick');
+  await device.refreshTemperature();
+  assert.equal(writes.length, 2);
+  await device.onUninit();
+});
+
+test('a changed room sensor blocks control based on the previous reading until a normal refresh', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  const previous = sensor('Cold room', 18);
+  sensor('Warm room', 30);
+  heater('quick');
+  await device.onInit();
+  await configureAndRefresh(device, 'Cold room', heatingSettings('quick', ''));
+  assert.equal(writes.length, 1);
+  const oldSubscription = previous.subscriptions.at(-1);
+  await device.configure('Warm room', heatingSettings('quick', ''));
+  oldSubscription.listener(15);
+  await device.work;
+  await device.listeners.target_temperature(10);
+  assert.equal(writes.length, 1);
+  await device.refreshTemperature();
+  assert.deepEqual(writes.at(-1), { deviceId: 'quick', value: false });
+  assert.equal(device.values.measure_temperature, 30);
+  await device.onUninit();
+});
+
+test('periodic fresh snapshots keep the same live sensor subscription without stop/start logs', async () => {
+  const { device, sensor, logs } = fixture();
+  const source = sensor('Room', 18);
+  const api = await device.homey.app.getDevicesApi();
+  const fetchDevice = api.getDevice;
+  api.getDevice = async options => {
+    const resource = await fetchDevice(options);
+    // Like homey-api getOne, a cache-bypassing request returns a fresh object.
+    return options.$cache === false ? { ...resource } : resource;
+  };
+  await device.onInit();
+  await selectAndRefresh(device, 'Room');
+  const active = source.subscriptions.at(-1);
+  source.capabilitiesObj.measure_temperature.value = 19;
+  await device.refreshTemperature();
+  await device.refreshTemperature();
+  assert.equal(device.values.measure_temperature, 19);
+  assert.equal(source.subscriptions.length, 1);
+  assert.equal(active.destroyed, false);
+  assert.equal(logs.filter(line => line.includes('Listening to room sensor:')).length, 1);
+  assert.equal(logs.filter(line => line.includes('Stopped listening')).length, 0);
+  active.listener(20);
+  await device.work;
+  assert.equal(device.values.measure_temperature, 20);
+  await device.onUninit();
+  assert.equal(active.destroyed, true);
+});
+
+test('a destroyed subscription is restored on the next refresh without accepting old callbacks', async () => {
+  const { device, sensor } = fixture();
+  const source = sensor('Room', 18);
+  await device.onInit();
+  await selectAndRefresh(device, 'Room');
+  const old = source.subscriptions.at(-1);
+  old.destroy();
+  await device.refreshTemperature();
+  assert.equal(source.subscriptions.length, 2);
+  old.listener(99);
+  await device.work;
+  assert.equal(device.values.measure_temperature, 18);
+  source.subscriptions.at(-1).listener(20);
+  await device.work;
+  assert.equal(device.values.measure_temperature, 20);
+  await device.onUninit();
+});
+
+test('replacing the API connection rebuilds the subscription once and ignores the old resource', async () => {
+  const { device, sensor } = fixture();
+  const original = sensor('Room', 18);
+  await device.onInit();
+  await selectAndRefresh(device, 'Room');
+  const previous = original.subscriptions.at(-1);
+  const replacement = sensor('Room', 21);
+  const api = await device.homey.app.getDevicesApi();
+  const newApi = { ...api };
+  device.homey.app.getDevicesApi = async () => newApi;
+  await device.refreshTemperature();
+  assert.equal(previous.destroyed, true);
+  assert.equal(device.values.measure_temperature, 21);
+  previous.listener(99);
+  await device.work;
+  assert.equal(device.values.measure_temperature, 21);
+  await device.refreshTemperature();
+  assert.equal(replacement.subscriptions.length, 1);
+  await device.onUninit();
+});

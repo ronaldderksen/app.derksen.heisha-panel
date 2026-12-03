@@ -1,0 +1,9 @@
+{
+  "type": "string",
+  "title": {
+    "en": "Room temperature sensor"
+  },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor"
+}

@@ -1,0 +1,152 @@
+html,
+body {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+body {
+  width: 100%;
+  margin: 0;
+}
+
+.homey-header,
+#configuration,
+#configuration *,
+#configuration *::before,
+#configuration *::after {
+  box-sizing: border-box;
+}
+
+.homey-header,
+#configuration {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Inherit Homey's colours so the sections follow the app's active theme. */
+#configuration {
+  --settings-border: color-mix(in srgb, currentColor 18%, transparent);
+  --settings-surface: color-mix(in srgb, currentColor 3%, transparent);
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+#configuration .settings-section {
+  --section-accent: #216b87;
+  min-inline-size: 0;
+  width: 100%;
+  max-width: 100%;
+  margin: 24px 0;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--settings-border);
+  border-inline-start: 4px solid var(--section-accent);
+  border-radius: 12px;
+  background: var(--settings-surface);
+}
+
+#configuration .settings-section--quick { --section-accent: #d7782e; }
+#configuration .settings-section--slow { --section-accent: #6b74bb; }
+
+#configuration .settings-section > legend {
+  max-width: 100%;
+  white-space: normal;
+  padding: 0 8px;
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+#configuration .section-description {
+  margin: 0 0 20px;
+  line-height: 1.5;
+  opacity: 0.8;
+}
+
+#configuration .field-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+#configuration .field-pair > .homey-form-group {
+  min-width: 0;
+  margin: 0;
+}
+
+#configuration select,
+#configuration input {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+#configuration .field-help {
+  margin: 8px 0 0;
+  line-height: 1.5;
+  font-size: 0.9rem;
+  opacity: 0.8;
+}
+
+#configuration .offset-group {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--settings-border);
+}
+
+#configuration .offset-group h2 {
+  margin: 0 0 14px;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+#configuration .section-note {
+  margin: 18px 0 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+#configuration .settings-actions {
+  padding-top: 4px;
+  margin-bottom: 24px;
+}
+
+#configuration #status { line-height: 1.5; }
+#configuration #status:empty { display: none; }
+#configuration #reload { margin-top: 12px; }
+
+@media (min-width: 540px) {
+  #configuration .field-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 360px) {
+  #configuration .settings-section { padding-inline: 12px; }
+}
+
+#configuration button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#configuration .control-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: end;
+}
+
+#configuration .control-range > .homey-form-group {
+  min-width: 0;
+  margin: 0;
+}
+
+#configuration .control-range-separator {
+  padding-bottom: 12px;
+}

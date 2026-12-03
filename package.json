@@ -2,8 +2,13 @@
   "name": "app.derksen.virtualthermostat",
   "version": "1.0.0",
   "main": "app.js",
-  "scripts": {},
+  "scripts": {
+    "test": "node --test"
+  },
   "devDependencies": {
     "@types/homey": "npm:homey-apps-sdk-v3-types@^1.8.4"
+  },
+  "dependencies": {
+    "homey-api": "^3.21.3"
   }
 }
