@@ -7,15 +7,31 @@
     <link rel="stylesheet" href="settings.css">
     <title>Virtual Thermostat settings</title>
   </head>
-  <body>
+  <body class="thermostat-settings">
     <header class="homey-header">
       <h1 class="homey-title">Virtual Thermostat</h1>
       <p class="homey-subtitle">Set up the room temperature and heating devices for your thermostat.</p>
+      <button class="homey-button-secondary" id="reload" type="button">Refresh devices</button>
     </header>
-    <form id="configuration" class="homey-form">
+    <form id="configuration" class="homey-form settings-form">
+      <fieldset class="homey-form-fieldset settings-section">
+        <legend class="homey-form-legend">Outdoor temperature</legend>
+        <p class="section-description">Shared by all thermostats.</p>
+        <div class="field-pair device-pair">
+          <div class="homey-form-group">
+            <label class="homey-form-label" for="outdoor-zone">Sensor zone</label>
+            <select class="homey-form-select" id="outdoor-zone" disabled></select>
+          </div>
+          <div class="homey-form-group">
+            <label class="homey-form-label" for="outdoor-sensor">Outdoor temperature sensor</label>
+            <select class="homey-form-select" id="outdoor-sensor" disabled></select>
+          </div>
+        </div>
+        <p id="outdoor-status" class="settings-status" role="status" aria-live="polite"></p>
+      </fieldset>
       <fieldset class="homey-form-fieldset settings-section">
         <legend class="homey-form-legend">Thermostat</legend>
-        <p class="section-description">Choose the thermostat you want to configure. All settings below belong to this thermostat.</p>
+        <p class="section-description">Settings for the selected thermostat.</p>
         <div class="homey-form-group">
           <label class="homey-form-label" for="thermostat">Virtual thermostat</label>
           <select class="homey-form-select" id="thermostat" disabled></select>
@@ -24,12 +40,10 @@
 
       <fieldset class="homey-form-fieldset settings-section">
         <legend class="homey-form-legend">Room temperature</legend>
-        <p class="section-description">Choose the sensor that measures the temperature in this room.</p>
-        <div class="field-pair">
+        <div class="field-pair device-pair">
           <div class="homey-form-group">
             <label class="homey-form-label" for="zone">Sensor zone</label>
-            <select class="homey-form-select" id="zone" aria-describedby="zone-help" disabled></select>
-            <p class="field-help" id="zone-help">Filter by zone, or choose All zones.</p>
+            <select class="homey-form-select" id="zone" disabled></select>
           </div>
           <div class="homey-form-group">
             <label class="homey-form-label" for="sensor">Room temperature sensor</label>
@@ -40,8 +54,7 @@
 
       <fieldset class="homey-form-fieldset settings-section settings-section--quick">
         <legend class="homey-form-legend">Quick heat</legend>
-        <p class="section-description">Extra heating when the room needs to warm up quickly.</p>
-        <div class="field-pair">
+        <div class="field-pair device-pair">
           <div class="homey-form-group">
             <label class="homey-form-label" for="quick-zone">Zone</label>
             <select class="homey-form-select" id="quick-zone" disabled></select>
@@ -57,22 +70,25 @@
             <div class="homey-form-group">
               <label class="homey-form-label" for="quick-on">On offset (°C)</label>
               <input class="homey-form-input" id="quick-on" type="number" min="-20" max="20" step="0.1" value="-1" aria-describedby="on-help" required disabled>
-              <p class="field-help" id="on-help">Turn on below target + offset.<br>20 °C with −1 °C → on below 19 °C.</p>
+              <p class="field-help" id="on-help">On below target + offset.</p>
             </div>
             <div class="homey-form-group">
               <label class="homey-form-label" for="quick-off">Off offset (°C)</label>
               <input class="homey-form-input" id="quick-off" type="number" min="-20" max="20" step="0.1" value="-0.2" aria-describedby="off-help" required disabled>
-              <p class="field-help" id="off-help">Turn off above target + offset.<br>20 °C with −0.2 °C → off above 19.8 °C.</p>
+              <p class="field-help" id="off-help">Off above target + offset.</p>
             </div>
           </div>
-          <p class="section-note">The on offset must be lower than the off offset. Between the thresholds, the device keeps its current state. Without a valid room temperature, Quick heat switches off.</p>
+          <details class="settings-help">
+            <summary>How Quick heat works</summary>
+            <p>The on offset must be lower than the off offset. Between the thresholds, the state stays unchanged. Without a valid room temperature, Quick heat switches off.</p>
+            <p>For a target of 20 °C and offsets −1 / −0.2 °C: on below 19 °C, off above 19.8 °C.</p>
+          </details>
         </section>
       </fieldset>
 
       <fieldset class="homey-form-fieldset settings-section settings-section--slow">
         <legend class="homey-form-legend">Slow heat</legend>
-        <p class="section-description">Choose the device for gradual room heating.</p>
-        <div class="field-pair">
+        <div class="field-pair device-pair">
           <div class="homey-form-group">
             <label class="homey-form-label" for="slow-zone">Zone</label>
             <select class="homey-form-select" id="slow-zone" disabled></select>
@@ -92,7 +108,7 @@
             <div class="homey-form-group">
               <label class="homey-form-label" for="slow-temperature">Temperature control</label>
               <select class="homey-form-select" id="slow-temperature" aria-describedby="slow-temperature-help" disabled></select>
-              <p class="field-help" id="slow-temperature-help">Choose a setpoint or curve offset. The units and allowed range are shown for each control.</p>
+              <p class="field-help" id="slow-temperature-help">Setpoint or curve offset.</p>
             </div>
           </div>
         </section>
@@ -109,15 +125,21 @@
               <input class="homey-form-input" id="slow-upper" type="number" min="-20" max="20" step="0.1" value="0.2" aria-describedby="slow-range-help" required disabled>
             </div>
           </div>
-          <p class="field-help" id="slow-range-help">At a target of 20 °C, the default range is 19.8–20.2 °C. Below the range: on. Above the range: off. At and between the limits: keep the current state.</p>
+          <p class="field-help" id="slow-range-help">Below: on · Above: off · Inside: unchanged.</p>
         </section>
-        <p class="section-note">Select an on/off control to enable automatic switching, or Disable on/off to leave it untouched. Without a valid room temperature, the selected output switches off. The temperature control selection is saved only; temperature regulation will be added separately.</p>
+        <p class="field-help">Temperature control is not active yet.</p>
+        <details class="settings-help">
+          <summary>How Slow heat works</summary>
+          <p>At a target of 20 °C, the default range is 19.8–20.2 °C. Below the range: on. Above the range: off. At either limit or within the range, the state stays unchanged.</p>
+          <p>Disable on/off leaves the output untouched. Without a valid room temperature, the selected output switches off.</p>
+        </details>
       </fieldset>
 
       <div class="settings-actions">
-        <p id="status" role="status" aria-live="polite">Loading thermostats and sensors…</p>
-        <button class="homey-button-primary-full" id="save" type="submit" disabled>Save all settings</button>
-        <button class="homey-button-secondary-full" id="reload" type="button">Refresh devices</button>
+        <div class="settings-actions-content">
+          <p id="status" class="settings-status" role="status" aria-live="polite">Loading thermostats and sensors…</p>
+          <button class="homey-button-primary-full" id="save" type="submit" disabled>Save all settings</button>
+        </div>
       </div>
     </form>
     <script src="settings.js"></script>

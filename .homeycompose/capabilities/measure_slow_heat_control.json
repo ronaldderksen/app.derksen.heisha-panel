@@ -1,0 +1,9 @@
+{
+  "type": "number",
+  "title": {
+    "en": "Slow heat \u00b7 Temperature control"
+  },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor"
+}

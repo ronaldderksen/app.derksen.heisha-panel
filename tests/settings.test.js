@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-async function settingsPage(heating) {
+async function settingsPage(heating, options = {}) {
   class Element {
     constructor() { this.options = []; this.handlers = {}; this.disabled = false; this.selected = ''; }
     replaceChildren(...options) { this.options = options; this.selected = options[0]?.value || ''; }
@@ -15,9 +15,14 @@ async function settingsPage(heating) {
     addEventListener(event, handler) { this.handlers[event] = handler; }
     async emit(event) { await this.handlers[event]({ preventDefault() {} }); }
   }
-  const elements = Object.fromEntries(['thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration', 'quick-zone', 'quick-device', 'slow-zone', 'slow-device', 'quick-on', 'quick-off', 'slow-onoff', 'slow-temperature', 'slow-lower', 'slow-upper'].map(id => [id, new Element()]));
+  const elements = Object.fromEntries(['thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration', 'quick-zone', 'quick-device', 'slow-zone', 'slow-device', 'quick-on', 'quick-off', 'slow-onoff', 'slow-temperature', 'slow-lower', 'slow-upper', 'outdoor-zone', 'outdoor-sensor', 'outdoor-status'].map(id => [id, new Element()]));
   const writes = [];
   const configuration = {
+    outdoorSensor: options.outdoorSensor || { deviceId: '', capabilityId: '', zoneId: '' },
+    outdoorSensors: [
+      { id: 'outside/measure_temperature', deviceId: 'outside', capabilityId: 'measure_temperature', name: 'Outside sensor', zoneId: 'room' },
+      { id: 'heatpump/measure_temperature.outdoor', deviceId: 'heatpump', capabilityId: 'measure_temperature.outdoor', name: 'Heat pump — Outdoor temperature', zoneId: 'child' },
+    ],
     thermostats: [{ id: 'thermostat', name: 'Thermostat', sensorId: 'living', heating }],
     zones: [{ id: 'room', name: 'Room' }, { id: 'child', name: 'Child zone' }, { id: 'empty', name: 'Empty zone' }],
     slowDevices: [{ id: 'slow-output', name: 'Slow heater', zoneId: 'child', controls: {
@@ -37,6 +42,12 @@ async function settingsPage(heating) {
       { id: 'unassigned', name: 'No zone sensor', zoneId: null },
     ],
   };
+  if (options.empty) {
+    configuration.thermostats = [];
+    configuration.sensors = [];
+    configuration.switches = [];
+    configuration.slowDevices = [];
+  }
   const context = {
     document: { getElementById: id => elements[id] },
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
@@ -183,4 +194,59 @@ test('Slow heat range defaults to ±0.2 °C, saves custom limits and rejects inv
   assert.equal(elements.save.disabled, true);
   await elements.configuration.emit('submit');
   assert.equal(writes.length, 1);
+});
+
+test('an empty installation prompts adding a thermostat instead of changing zones', async () => {
+  const { elements } = await settingsPage(undefined, { empty: true });
+  assert.match(elements.status.textContent, /Add a virtual thermostat/);
+  assert.equal(elements.save.disabled, false);
+  assert.equal(elements.thermostat.disabled, true);
+  assert.equal(elements.reload.disabled, false);
+});
+
+test('the outdoor sensor can be filtered and saved globally without a paired thermostat', async () => {
+  const { elements, writes } = await settingsPage(undefined, { empty: true });
+  assert.equal(elements.save.disabled, false);
+  elements['outdoor-zone'].value = 'child';
+  await elements['outdoor-zone'].emit('change');
+  assert.ok(elements['outdoor-sensor'].options.some(option => option.value === 'heatpump/measure_temperature.outdoor'));
+  assert.ok(!elements['outdoor-sensor'].options.some(option => option.value === 'outside/measure_temperature'));
+  elements['outdoor-sensor'].value = 'heatpump/measure_temperature.outdoor';
+  await elements['outdoor-sensor'].emit('change');
+  await elements.configuration.emit('submit');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].deviceId, 'heatpump');
+  assert.equal(writes[0].capabilityId, 'measure_temperature.outdoor');
+  assert.equal(writes[0].zoneId, 'child');
+  assert.equal(writes[0].thermostatId, undefined);
+  assert.equal(elements.status.textContent, 'Settings saved.');
+});
+
+test('the saved outdoor selection is restored separately and can be cleared', async () => {
+  const { elements, writes } = await settingsPage(undefined, {
+    outdoorSensor: { deviceId: 'outside', capabilityId: 'measure_temperature', zoneId: 'room' },
+  });
+  assert.equal(elements['outdoor-sensor'].value, 'outside/measure_temperature');
+  assert.equal(elements['outdoor-zone'].value, 'room');
+  elements['outdoor-sensor'].value = '';
+  await elements['outdoor-sensor'].emit('change');
+  await elements.configuration.emit('submit');
+  assert.equal(writes[0].outdoorSensor.deviceId, '');
+  assert.equal(writes[0].outdoorSensor.capabilityId, '');
+  assert.equal(elements.sensor.value, 'living');
+});
+
+test('one Save submits both the global sensor and selected thermostat in a single request', async () => {
+  const { elements, writes } = await settingsPage();
+  elements['outdoor-sensor'].value = 'outside/measure_temperature';
+  await elements['outdoor-sensor'].emit('change');
+  elements['quick-device'].value = 'quick-output';
+  await elements['quick-device'].emit('change');
+  await elements.configuration.emit('submit');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].thermostatId, 'thermostat');
+  assert.equal(writes[0].outdoorSensor.deviceId, 'outside');
+  assert.equal(writes[0].outdoorSensor.capabilityId, 'measure_temperature');
+  assert.equal(writes[0].heating.quick.deviceId, 'quick-output');
+  assert.equal(elements.status.textContent, 'Settings saved.');
 });

@@ -7,9 +7,14 @@
     "onoff",
     "target_temperature",
     "measure_temperature",
+    "measure_temperature.room",
     "temperature_sensor_name"
   ],
   "capabilitiesOptions": {
+    "measure_temperature.room": {
+      "title": { "en": "Room temperature" },
+      "preventInsights": true
+    },
     "target_temperature": {
       "min": 5,
       "max": 35,

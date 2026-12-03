@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const helpers = require('../lib/temperature');
 const heatingHelpers = require('../lib/heating');
+const readingsHelpers = require('../lib/sensor-readings');
 
 function fixture() {
   const sensors = new Map();
@@ -19,6 +20,7 @@ function fixture() {
       this.capabilities = new Set(['target_temperature']);
       this.store = {};
       this.homey = {
+        settings: { get: () => null },
         app: { getDevicesApi: async () => (this.devicesApi ||= { getDevice: async ({ id }) => {
           if (!sensors.has(id)) throw new Error('Missing sensor');
           return sensors.get(id);
@@ -35,8 +37,14 @@ function fixture() {
     registerCapabilityListener(id, listener) { this.listeners ||= {}; this.listeners[id] = listener; }
     getCapabilityValue(id) { return this.values[id]; }
     async setCapabilityValue(id, value) { this.values[id] = value; }
+    getCapabilities() { return [...this.capabilities]; }
+    getCapabilityOptions(id) { return this.options?.[id] || {}; }
+    async setCapabilityOptions(id, options) { this.options ||= {}; this.options[id] = options; }
+    async removeCapability(id) { this.capabilities.delete(id); delete this.values[id]; }
     hasCapability(id) { return this.capabilities.has(id); }
-    async addCapability(id) { this.capabilities.add(id); }
+    async addCapability(id) {
+      this.capabilities.add(id);
+    }
     getStoreValue(id) { return this.store[id]; }
     async setStoreValue(id, value) { this.store[id] = value; }
     async setWarning(message) { this.warning = message; }
@@ -51,7 +59,7 @@ function fixture() {
       stderr: { write: line => errors.push(line.replace(/\n$/, '')) },
     },
     module: { exports: {} },
-    require: id => id === 'homey' ? { Device } : id.endsWith('/heating') ? heatingHelpers : helpers,
+    require: id => id === 'homey' ? { Device } : id.endsWith('/heating') ? heatingHelpers : id.endsWith('/sensor-readings') ? readingsHelpers : helpers,
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../drivers/virtual-thermostat/device'), 'utf8'), context);
   function sensor(id, value, units = '°C') {
@@ -709,5 +717,92 @@ test('replacing the API connection rebuilds the subscription once and ignores th
   assert.equal(device.values.measure_temperature, 21);
   await device.refreshTemperature();
   assert.equal(replacement.subscriptions.length, 1);
+  await device.onUninit();
+});
+
+test('live readings from an unavailable sensor do not turn heating on', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  const source = sensor('Room', 25);
+  heater('quick');
+  await device.onInit();
+  await configureAndRefresh(device, 'Room', heatingSettings('quick', ''));
+  source.available = false;
+  source.subscriptions.at(-1).listener(18);
+  await device.work;
+  assert.equal(device.values.measure_temperature, null);
+  assert.deepEqual(writes, []);
+  assert.ok(device.warning);
+  await device.onUninit();
+});
+
+
+test('shows only outdoor temperature alongside the existing room temperature', async () => {
+  const { device, sensor, sensors } = fixture();
+  const room = sensor('room', 20);
+  room.capabilities.push('measure_humidity');
+  room.capabilitiesObj.measure_humidity = { type: 'number', value: 45 };
+  sensor('outside', 41, '°F');
+  device.homey.settings.get = () => ({ deviceId: 'outside', capabilityId: 'measure_temperature' });
+  await device.onInit();
+  await device.configure('room', heatingHelpers.DEFAULT_HEATING);
+  await device.refreshTemperature();
+  assert.equal(device.getCapabilityValue('measure_temperature'), 20);
+  assert.equal(device.getCapabilityValue('measure_temperature.room'), 20);
+  assert.equal(device.getCapabilityOptions('measure_temperature.room').title.en, 'Room temperature');
+  assert.equal(device.getCapabilityValue('measure_temperature.outdoor'), 5);
+  assert.equal(device.hasCapability('measure_humidity'), false);
+  assert.equal(device.getCapabilityOptions('measure_temperature.outdoor').title.en, 'Outdoor temperature');
+  sensors.delete('outside');
+  await device.refreshTemperature();
+  assert.equal(device.getCapabilityValue('measure_temperature.outdoor'), null);
+  device.homey.settings.get = () => null;
+  await device.refreshTemperature();
+  assert.equal(device.hasCapability('measure_temperature.outdoor'), false);
+  await device.onUninit();
+});
+
+test('removes measurement fields from the earlier implementation', async () => {
+  const { device } = fixture();
+  device.capabilities.add('measure_source.vt_old');
+  device.capabilities.add('measure_source_1');
+  await device.onInit();
+  assert.equal(device.getCapabilities().some(id => id.startsWith('measure_source')), false);
+  await device.onUninit();
+});
+
+test('heating readouts follow the selected controls without sending commands', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 20);
+  heater('quick', true);
+  const slow = heater('slow', false);
+  slow.capabilities.push('onoff.zone', 'target_temperature.zone');
+  slow.capabilitiesObj['onoff.zone'] = { type: 'boolean', setable: true, value: true };
+  slow.capabilitiesObj['target_temperature.zone'] = { type: 'number', setable: true, units: 'K', value: -2 };
+  await device.onInit();
+  device.enabled = false;
+  const heating = heatingSettings();
+  heating.slow.onoffCapability = 'onoff.zone';
+  heating.slow.temperatureCapability = 'target_temperature.zone';
+  await device.configure('Room', heating);
+  await device.refreshTemperature();
+  assert.equal(device.values.quick_heat_status, true);
+  assert.equal(device.values.slow_heat_status, true);
+  assert.equal(device.values.measure_slow_heat_control, -2);
+  assert.equal(device.getCapabilityOptions('measure_slow_heat_control').units, 'K');
+  slow.capabilitiesObj['onoff.zone'].value = false;
+  slow.capabilitiesObj['target_temperature.zone'].value = 1;
+  await device.refreshTemperature();
+  assert.equal(device.values.slow_heat_status, false);
+  assert.equal(device.values.measure_slow_heat_control, 1);
+  slow.available = false;
+  await device.refreshTemperature();
+  assert.equal(device.values.slow_heat_status, null);
+  assert.equal(device.values.measure_slow_heat_control, null);
+  await device.configure('Room', heatingHelpers.DEFAULT_HEATING);
+  await device.refreshTemperature();
+  for (const id of ['quick_heat_status', 'slow_heat_status', 'measure_slow_heat_control']) {
+    assert.equal(device.hasCapability(id), false);
+  }
+  assert.deepEqual(writes, []);
   await device.onUninit();
 });

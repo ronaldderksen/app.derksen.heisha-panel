@@ -5,33 +5,52 @@ const { HomeyAPI } = require('homey-api');
 
 module.exports = class VirtualThermostatApp extends Homey.App {
   async getDevicesApi() {
+    if (this.stopping) throw new Error('App is stopping.');
     if (!this.apiPromise) {
-      this.apiPromise = HomeyAPI.createAppAPI({ homey: this.homey })
-        .then(async api => {
-          this.api = api;
-          await api.devices.connect();
-          return api.devices;
-        })
-        .catch(async err => {
-          this.api?.destroy();
-          this.api = null;
-          this.apiPromise = null;
-          throw err;
-        });
+      this.apiPromise = this.createDevicesApi();
     }
     return this.apiPromise;
   }
 
+  async createDevicesApi() {
+    let api;
+    try {
+      api = await HomeyAPI.createAppAPI({ homey: this.homey });
+      if (this.stopping) throw new Error('App is stopping.');
+      await api.devices.connect();
+      if (this.stopping) throw new Error('App is stopping.');
+      this.api = api;
+      return api.devices;
+    } catch (err) {
+      if (api) {
+        await api.devices.disconnect().catch(cleanupError => this.error(cleanupError));
+        api.destroy();
+      }
+      this.apiPromise = null;
+      throw err;
+    }
+  }
+
   async getZones() {
     await this.getDevicesApi();
+    if (this.stopping) throw new Error('App is stopping.');
     return this.api.zones.getZones({ $cache: false });
   }
 
   async onUninit() {
+    this.stopping = true;
     await this.apiPromise?.catch(() => {});
     if (this.api) {
-      await this.api.devices.disconnect().catch(err => this.error(err));
-      this.api.destroy();
+      const api = this.api;
+      this.api = null;
+      this.apiPromise = null;
+      try {
+        await api.devices.disconnect();
+      } catch (err) {
+        this.error(err);
+      } finally {
+        api.destroy();
+      }
     }
   }
 };

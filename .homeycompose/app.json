@@ -41,6 +41,10 @@
     "setConfiguration": {
       "method": "PUT",
       "path": "/configuration"
+    },
+    "setOutdoorTemperatureSensor": {
+      "method": "PUT",
+      "path": "/outdoor-temperature-sensor"
     }
   }
 }

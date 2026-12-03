@@ -13,7 +13,9 @@ function fixture() {
     selectTemperatureSensor: async id => { writes.push({ name, id }); },
     configure: async (sensorId, heating) => { writes.push({ name, sensorId, heating }); },
   }));
+  const settings = new Map();
   const homey = {
+    settings: { get: key => settings.get(key), set: (key, value) => settings.set(key, value) },
     drivers: { getDriver: () => ({ getDevices: () => thermostats }) },
     app: { getZones: async () => ({ room: { id: 'room', name: 'Living room' }, upstairs: { id: 'upstairs', name: 'Upstairs' } }), getDevicesApi: async () => ({ getDevices: async () => ({
       a: { id: 'sensor-a', name: 'Room sensor', zone: 'room', capabilities: ['measure_temperature'] },
@@ -23,7 +25,7 @@ function fixture() {
       c: { id: 'virtual', name: 'Virtual', driverId: 'homey:app:app.derksen.virtualthermostat:virtual-thermostat', capabilities: ['measure_temperature'] },
     }) }) },
   };
-  return { homey, writes };
+  return { homey, writes, settings };
 }
 
 test('settings list thermostats with their saved selection and only external temperature sensors', async () => {
@@ -63,4 +65,72 @@ test('the configuration endpoint passes room sensor and heating choices to only 
   assert.deepEqual(writes, [{ name: 'Bedroom', sensorId: 'sensor-a', heating }]);
   await assert.rejects(api.setConfiguration({ homey, body: null }));
   await assert.rejects(api.setConfiguration({ homey, body: { thermostatId: 'gone', sensorId: '' } }));
+});
+
+test('outdoor sensor is a global setting, independent of thermostat configuration', async () => {
+  const { homey, writes, settings } = fixture();
+  homey.app.getDevicesApi = async () => ({ getDevice: async () => ({
+    id: 'outside', name: 'Outside sensor', capabilities: ['measure_temperature.outdoor'],
+    capabilitiesObj: { 'measure_temperature.outdoor': { type: 'number', value: 8, units: '°C' } },
+  }) });
+  await api.setOutdoorTemperatureSensor({ homey, body: { deviceId: 'outside', capabilityId: 'measure_temperature.outdoor', zoneId: 'garden' } });
+  assert.deepEqual(settings.get('outdoor_temperature_sensor'), { deviceId: 'outside', capabilityId: 'measure_temperature.outdoor', zoneId: 'garden' });
+  assert.deepEqual(writes, []);
+  await api.setOutdoorTemperatureSensor({ homey, body: { deviceId: '', capabilityId: '', zoneId: '' } });
+  assert.equal(settings.get('outdoor_temperature_sensor').deviceId, '');
+});
+
+test('configuration includes persisted global sensor and temperature sub-capabilities', async () => {
+  const { homey, settings } = fixture();
+  settings.set('outdoor_temperature_sensor', { deviceId: 'pump', capabilityId: 'measure_temperature.outdoor', zoneId: '' });
+  homey.app.getDevicesApi = async () => ({ getDevices: async () => ({
+    pump: { id: 'pump', name: 'Heat pump', zone: 'room', capabilities: ['measure_temperature.outdoor', 'onoff'],
+      capabilitiesObj: { 'measure_temperature.outdoor': { type: 'number', title: 'Outdoor temperature' } } },
+    virtual: { id: 'virtual', name: 'Virtual', driverId: 'homey:app:app.derksen.virtualthermostat:virtual-thermostat', capabilities: ['measure_temperature'] },
+  }) });
+  const config = await api.getConfiguration({ homey });
+  assert.deepEqual(config.outdoorSensor, settings.get('outdoor_temperature_sensor'));
+  assert.equal(config.outdoorSensors.length, 1);
+  assert.equal(config.outdoorSensors[0].capabilityId, 'measure_temperature.outdoor');
+  assert.match(config.outdoorSensors[0].name, /Heat pump.*Outdoor temperature/);
+});
+
+test('invalid outdoor sensor choices leave the saved global setting unchanged', async () => {
+  const { homey, settings } = fixture();
+  const saved = { deviceId: 'existing', capabilityId: 'measure_temperature', zoneId: '' };
+  settings.set('outdoor_temperature_sensor', saved);
+  homey.app.getDevicesApi = async () => ({ getDevice: async () => ({ id: 'socket', capabilities: ['onoff'] }) });
+  for (const body of [null, {}, { deviceId: 'socket', capabilityId: '', zoneId: '' },
+    { deviceId: 'socket', capabilityId: 'onoff', zoneId: '' }]) {
+    await assert.rejects(api.setOutdoorTemperatureSensor({ homey, body }));
+  }
+  assert.deepEqual(settings.get('outdoor_temperature_sensor'), saved);
+});
+
+test('combined Save stores outdoor and thermostat settings together after validation', async () => {
+  const { homey, writes, settings } = fixture();
+  const outdoorSensor = { deviceId: '', capabilityId: '', zoneId: '' };
+  await api.setConfiguration({ homey, body: { thermostatId: 'thermostat-0', sensorId: 'room', heating: {}, outdoorSensor } });
+  assert.equal(writes.length, 1);
+  assert.deepEqual(settings.get('outdoor_temperature_sensor'), outdoorSensor);
+});
+
+test('a rejected thermostat save does not alter the global sensor', async () => {
+  const { homey, settings } = fixture();
+  const previous = { deviceId: 'outside', capabilityId: 'measure_temperature', zoneId: '' };
+  settings.set('outdoor_temperature_sensor', previous);
+  homey.drivers.getDriver().getDevices()[0].configure = async () => { throw new Error('Invalid thermostat settings'); };
+  await assert.rejects(api.setConfiguration({ homey, body: {
+    thermostatId: 'thermostat-0', sensorId: '', heating: {},
+    outdoorSensor: { deviceId: '', capabilityId: '', zoneId: '' },
+  } }), /Invalid thermostat settings/);
+  assert.deepEqual(settings.get('outdoor_temperature_sensor'), previous);
+});
+
+test('invalid outdoor settings do not save thermostat settings', async () => {
+  const { homey, writes } = fixture();
+  await assert.rejects(api.setConfiguration({ homey, body: {
+    thermostatId: 'thermostat-0', sensorId: '', heating: {}, outdoorSensor: { deviceId: 3 },
+  } }), /Invalid outdoor/);
+  assert.deepEqual(writes, []);
 });

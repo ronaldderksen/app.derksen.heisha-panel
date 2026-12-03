@@ -1,0 +1,15 @@
+{
+  "type": "boolean",
+  "title": {
+    "en": "Quick heat \u00b7 On/off"
+  },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "titleTrue": {
+    "en": "On"
+  },
+  "titleFalse": {
+    "en": "Off"
+  }
+}

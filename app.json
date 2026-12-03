@@ -42,6 +42,10 @@
     "setConfiguration": {
       "method": "PUT",
       "path": "/configuration"
+    },
+    "setOutdoorTemperatureSensor": {
+      "method": "PUT",
+      "path": "/outdoor-temperature-sensor"
     }
   },
   "drivers": [
@@ -54,9 +58,16 @@
         "onoff",
         "target_temperature",
         "measure_temperature",
+        "measure_temperature.room",
         "temperature_sensor_name"
       ],
       "capabilitiesOptions": {
+        "measure_temperature.room": {
+          "title": {
+            "en": "Room temperature"
+          },
+          "preventInsights": true
+        },
         "target_temperature": {
           "min": 5,
           "max": 35,
@@ -86,6 +97,45 @@
     }
   ],
   "capabilities": {
+    "measure_slow_heat_control": {
+      "type": "number",
+      "title": {
+        "en": "Slow heat · Temperature control"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor"
+    },
+    "quick_heat_status": {
+      "type": "boolean",
+      "title": {
+        "en": "Quick heat · On/off"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "titleTrue": {
+        "en": "On"
+      },
+      "titleFalse": {
+        "en": "Off"
+      }
+    },
+    "slow_heat_status": {
+      "type": "boolean",
+      "title": {
+        "en": "Slow heat · On/off"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "titleTrue": {
+        "en": "On"
+      },
+      "titleFalse": {
+        "en": "Off"
+      }
+    },
     "temperature_sensor_name": {
       "type": "string",
       "title": {
@@ -93,7 +143,7 @@
       },
       "getable": true,
       "setable": false,
-      "uiComponent": "sensor"
+      "uiComponent": null
     }
   }
 }

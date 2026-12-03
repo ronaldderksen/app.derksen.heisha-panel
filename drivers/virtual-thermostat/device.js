@@ -1,6 +1,7 @@
 'use strict';
 
 const Homey = require('homey');
+const { syncSensorReadings } = require('../../lib/sensor-readings');
 const { isTemperatureSensor, temperatureInCelsius } = require('../../lib/temperature');
 const { DEFAULT_HEATING, isHeatingSwitch, isSlowHeatingDevice, getSlowHeatControls, validateHeating, resolveHeating } = require('../../lib/heating');
 
@@ -39,12 +40,16 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
       const version = this.controlVersion;
       await this.enqueue(() => version === this.controlVersion ? this.controlHeating(value) : undefined);
     });
-    for (const capability of ['measure_temperature', 'temperature_sensor_name']) {
+    for (const capability of ['measure_temperature', 'measure_temperature.room', 'temperature_sensor_name']) {
       if (!this.hasCapability(capability)) {
         await this.addCapability(capability);
         this.logAction(`Added capability: ${capability}`);
       }
     }
+    await this.setCapabilityOptions('measure_temperature.room', {
+      title: { en: 'Room temperature' },
+      preventInsights: true,
+    });
     if (this.getCapabilityValue('target_temperature') == null) {
       await this.setCapabilityValue('target_temperature', 20);
       this.logAction('Initialized target temperature: 20 °C');
@@ -75,6 +80,7 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
   async updateMeasuredTemperature(temperature) {
     const previous = this.getCapabilityValue('measure_temperature');
     await this.setCapabilityValue('measure_temperature', temperature);
+    await this.setCapabilityValue('measure_temperature.room', temperature);
     if (previous !== temperature) {
       this.logAction(temperature === null ? 'Room temperature cleared; no valid reading' : `Room temperature updated: ${temperature} °C`);
     }
@@ -240,7 +246,8 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
           const subscription = liveSensor.makeCapabilityInstance('measure_temperature', value => {
             this.enqueue(async () => {
               if (this.stopped || generation !== this.generation || this.sensor !== liveSensor || this.subscription !== subscription) return;
-              await this.showTemperature(value, this.sensorUnits);
+              const available = isTemperatureSensor(liveSensor) && liveSensor.available !== false && liveSensor.ready !== false;
+              await this.showTemperature(available ? value : null, this.sensorUnits);
             }).catch(() => {});
           });
           this.subscription = subscription;
@@ -258,6 +265,14 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
         await this.controlHeating();
         await this.updateWarning('Room temperature sensor unavailable. Check the sensor or choose another in the Virtual Thermostat app settings.');
         this.logFailure('Reading room temperature:', err);
+      } finally {
+        if (!this.stopped) {
+          try {
+            await syncSensorReadings(this);
+          } catch (err) {
+            this.logFailure('Updating sensor measurements:', err);
+          }
+        }
       }
     });
   }

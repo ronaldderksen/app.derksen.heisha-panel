@@ -9,6 +9,18 @@ The app stores a target temperature and can display a selected sensor’s room t
 Install on Homey:
   homey app install
 
+Global outdoor temperature sensor
+
+At the top of Configure App, choose a zone and an outdoor temperature sensor,
+then press Save all settings. This setting is shared by the whole app and
+is independent of the selected virtual thermostat. The same floating Save all
+settings button saves the outdoor sensor and selected thermostat together.
+The outdoor sensor is also available before
+adding a thermostat. No sensor clears the selection.
+The list includes temperature sub-capabilities such as a heat pump's outdoor
+measurement. The selection is stored across app restarts; it does not change
+the heating regulation.
+
 Thermostat on/off
 
 Use the thermostat's own on/off switch to pause or resume automatic control.
