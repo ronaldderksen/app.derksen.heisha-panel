@@ -330,7 +330,7 @@ test('Slow heat stores sub-capability choices, skips matching outputs and reject
   const output = heater('slow');
   output.capabilities.push('onoff.zone', 'target_temperature');
   output.capabilitiesObj['onoff.zone'] = { type: 'boolean', setable: true, value: true };
-  output.capabilitiesObj.target_temperature = { type: 'number', setable: true, units: 'K', value: -5 };
+  output.capabilitiesObj.target_temperature = { type: 'number', setable: true, units: 'K', min: -5, max: 5, value: -5 };
   await device.onInit();
   const settings = heatingSettings('', 'slow');
   settings.slow.onoffCapability = 'onoff.zone';
@@ -351,7 +351,7 @@ test('Slow heat supports a temperature-only device when on/off is disabled', asy
   sensor('Room', 18);
   const output = heater('slow');
   output.capabilities = ['target_temperature'];
-  output.capabilitiesObj = { target_temperature: { type: 'number', setable: true, units: '°C', value: 20 } };
+  output.capabilitiesObj = { target_temperature: { type: 'number', setable: true, units: 'K', min: -5, max: 5, value: 0 } };
   await device.onInit();
   const settings = heatingSettings('', 'slow');
   settings.slow.onoffCapability = '';
@@ -374,7 +374,7 @@ function zoneHeater(heater) {
   output.capabilities.push('onoff.zone', 'onoff.tank', 'target_temperature');
   output.capabilitiesObj['onoff.zone'] = { type: 'boolean', setable: true, value: false };
   output.capabilitiesObj['onoff.tank'] = { type: 'boolean', setable: true, value: true };
-  output.capabilitiesObj.target_temperature = { type: 'number', setable: true, units: 'K', value: -5 };
+  output.capabilitiesObj.target_temperature = { type: 'number', setable: true, units: 'K', min: -5, max: 5, value: -5 };
   return output;
 }
 
@@ -777,7 +777,7 @@ test('heating readouts follow the selected controls without sending commands', a
   const slow = heater('slow', false);
   slow.capabilities.push('onoff.zone', 'target_temperature.zone');
   slow.capabilitiesObj['onoff.zone'] = { type: 'boolean', setable: true, value: true };
-  slow.capabilitiesObj['target_temperature.zone'] = { type: 'number', setable: true, units: 'K', value: -2 };
+  slow.capabilitiesObj['target_temperature.zone'] = { type: 'number', setable: true, units: 'K', min: -5, max: 5, value: -2 };
   await device.onInit();
   device.enabled = false;
   const heating = heatingSettings();

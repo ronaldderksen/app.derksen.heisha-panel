@@ -108,7 +108,7 @@ body.thermostat-settings {
 #configuration .field-pair {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-items: end;
+  align-items: start;
   gap: 6px 8px;
 }
 

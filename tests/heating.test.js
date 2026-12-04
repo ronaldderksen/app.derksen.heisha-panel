@@ -75,17 +75,16 @@ test('Slow heat exposes writable on/off sub-capabilities and temperature regulat
   };
   const controls = getSlowHeatControls(device);
   assert.deepEqual(controls.onoff.map(option => option.id), ['onoff', 'onoff.zone']);
-  assert.deepEqual(controls.temperature.map(option => option.id), ['target_temperature', 'target_temperature.tank']);
+  assert.deepEqual(controls.temperature.map(option => option.id), ['target_temperature']);
   assert.equal(controls.temperature[0].units, 'K');
   assert.equal(controls.temperature[0].min, -5);
-  assert.equal(controls.temperature[1].units, '°C');
   assert.equal(isSlowHeatingDevice(device), true);
   assert.equal(isSlowHeatingDevice({ ...device, class: 'light' }), false);
 });
 
-test('Slow heat accepts a temperature-only device and custom temperature setpoints', () => {
+test('Slow heat accepts custom offset controls with K and a range crossing zero', () => {
   const { getSlowHeatControls, isSlowHeatingDevice } = require('../lib/heating');
-  const device = { capabilities: ['water_setpoint'], capabilitiesObj: { water_setpoint: { type: 'number', units: '°C', setable: true } } };
+  const device = { capabilities: ['water_setpoint'], capabilitiesObj: { water_setpoint: { type: 'number', units: 'K', min: -5, max: 5, setable: true } } };
   assert.equal(isSlowHeatingDevice(device), true);
   assert.equal(getSlowHeatControls(device).temperature[0].id, 'water_setpoint');
   assert.deepEqual(getSlowHeatControls(device).onoff, []);
@@ -110,4 +109,23 @@ test('Slow heat defaults to ±0.2 °C and keeps state exactly at either limit', 
     { onOffset: 0.2, offOffset: -0.2 }, { onOffset: 0, offOffset: 0 },
     { onOffset: null, offOffset: 0.2 }, { onOffset: -0.2, offOffset: Infinity },
   ]) assert.throws(() => validateHeating({ ...DEFAULT_HEATING, slow: { deviceId: '', zoneId: '', ...slow } }));
+});
+
+
+test('Slow heat rejects setpoints and offsets without both K and a signed range', () => {
+  const { getSlowHeatControls } = require('../lib/heating');
+  for (const metadata of [
+    { units: '°C', min: -5, max: 5 },
+    { units: 'K', min: 0, max: 10 },
+    { units: 'K', min: -10, max: 0 },
+    { units: 'K' },
+    { units: 'K', min: -Infinity, max: 5 },
+    { units: 'K', min: -5, max: Infinity },
+    { units: '°C', min: 5, max: 35 },
+  ]) {
+    const device = { capabilities: ['target_temperature'], capabilitiesObj: {
+      target_temperature: { type: 'number', setable: true, ...metadata },
+    } };
+    assert.deepEqual(getSlowHeatControls(device).temperature, []);
+  }
 });
