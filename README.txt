@@ -77,7 +77,8 @@ Under Device controls, choose:
   On/off control: Disable on/off, or one of the device's writable on/off controls
   (for example Power, Heating zone or Tank).
   Temperature control: Do not control temperature, or a writable temperature
-  setpoint or curve offset. The units and allowed range are displayed.
+  curve offset in K with a range below and above zero. The units and allowed
+  range are displayed. Absolute temperature setpoints are excluded.
 
 Both controls default to disabled. Changing the heating device resets these
 choices so a control from the previous device is not applied accidentally.
@@ -86,12 +87,56 @@ The default lower offset is -0.2 °C and upper offset is +0.2 °C.
 At a target of 20 °C, the selected on/off control switches on below 19.8 °C
 and off above 20.2 °C. At and between the limits, its state is retained.
 Changes to the room temperature or target temperature recalculate Slow heat.
-Disable on/off leaves Slow heat untouched. Without a valid room temperature,
+Disable on/off leaves the switch untouched. Without a valid room temperature,
 the selected output is switched off during normal operation. Replacing or
 disabling an on/off control leaves the previous output untouched.
 
-Save stores all choices and the range per thermostat. Temperature control
-selection is still stored only; no temperature setpoint commands are sent.
+Save stores all choices and the range per thermostat.
+
+Slow heat learning
+
+Selecting a temperature control applies a stored K correction for each target
+from 5 to 35 °C, in steps of 0.5 °C. All corrections start at 0 for new and
+existing thermostats without learning data. Learned values survive app restarts
+and updates. They stay between -5 and +5 K; higher targets always have equal
+or higher corrections. The chosen control must support the correction's range
+and steps; unsupported values produce a warning instead of an invalid command.
+
+Learning requires both a selected on/off control and a K-offset control.
+It runs only from one hour after sunset until one hour before sunrise,
+calculated locally from Homey's location. The app needs the geolocation
+permission. Without a valid location or sunrise/sunset, corrections are still
+applied but learning pauses.
+
+Quick heat must also have been observed continuously off for at least one
+hour before either learning rule may run. Both its actual switch state and
+successful thermostat commands are checked, including within Quick heat's
+control band. Any Quick heat activity resets the waiting hour and the
+two-hour no-rise measurement. That two-hour measurement starts only after
+the waiting hour has passed. Without a selected Quick heat device there is
+no waiting hour. On startup, after replacing Quick heat, pausing the
+thermostat, an unknown/unavailable Quick heat state, or an observation gap
+over 90 seconds, a new full hour of observed off time is required. Existing
+stored Slow heat corrections continue to apply during this waiting period.
+
+When the thermostat actually switches Slow heat off above the upper limit,
+the correction for that target drops by 1 K, at most once per switch-off.
+Corrections at lower targets are lowered only if needed to preserve order.
+When Slow heat stays on below the lower limit for two continuous hours without
+any measured temperature rise, the correction rises by 1 K. Corrections at
+higher targets are raised only if needed to preserve order. Then a new
+two-hour period starts. At the -5/+5 limits no further change is made.
+
+A stable temperature within the control band is the intended result, even
+for five hours or longer: it never causes an increase. Reaching the band,
+any measured rise, a target or configuration change, an output failure,
+pausing, restarting, missing readings or a gap of more than 90 seconds between
+observations restarts the two-hour measurement. The full period must fit
+inside one night's learning window.
+
+Every startup logs one line per target with its stored correction. Every
+changed correction, including changes to preserve order, is logged separately
+with the previous value, new value and reason.
 
 Save only stores the room sensor, both heating choices and the offsets.
 It does not switch old or new outputs, change measured values or start a

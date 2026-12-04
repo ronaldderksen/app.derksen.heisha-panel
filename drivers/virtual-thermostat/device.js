@@ -4,6 +4,7 @@ const Homey = require('homey');
 const { syncSensorReadings } = require('../../lib/sensor-readings');
 const { isTemperatureSensor, temperatureInCelsius } = require('../../lib/temperature');
 const { DEFAULT_HEATING, isHeatingSwitch, isSlowHeatingDevice, getSlowHeatControls, validateHeating, resolveHeating } = require('../../lib/heating');
+const { initialCorrections, adjustCorrections, learningWindow, observeHeating } = require('../../lib/slow-learning');
 
 module.exports = class VirtualThermostatDevice extends Homey.Device {
   async onInit() {
@@ -18,6 +19,16 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
     this.awaitingSensorRefresh = false;
     this.work = Promise.resolve();
     this.controlVersion = 0;
+    this.slowCorrections = this.getStoreValue('slow_heat_corrections');
+    if (!this.slowCorrections) {
+      this.slowCorrections = initialCorrections();
+      await this.setStoreValue('slow_heat_corrections', this.slowCorrections);
+    }
+    this.slowLearningSession = null;
+    this.quickHeatObservation = null;
+    for (const [target, correction] of Object.entries(this.slowCorrections).sort((a, b) => Number(a[0]) - Number(b[0]))) {
+      this.logAction(`Slow heat correction: target ${target} °C, ${correction} K; startup`);
+    }
     if (!this.hasCapability('onoff')) {
       await this.addCapability('onoff');
       this.logAction('Added thermostat on/off switch');
@@ -32,9 +43,13 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
       // Do not calculate, switch outputs or enqueue work in this listener.
       this.enabled = value === true;
       this.controlVersion++;
+      this.slowLearningSession = null;
+      this.quickHeatObservation = null;
       this.logAction(`Thermostat ${this.enabled ? 'on; control resumes on the next update' : 'off; automatic control paused'}; no output commands sent`);
     });
     this.registerCapabilityListener('target_temperature', async value => {
+      this.controlVersion++;
+      this.slowLearningSession = null;
       this.logAction(`Target temperature set to ${value} °C${this.enabled ? '' : '; thermostat off, outputs unchanged'}`);
       if (!this.enabled) return;
       const version = this.controlVersion;
@@ -153,9 +168,11 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
         this.generation++;
         this.awaitingSensorRefresh = true;
       }
+      if (this.heating.quick.deviceId !== validated.quick.deviceId) this.quickHeatObservation = null;
       this.sensorId = sensorId;
       this.heating = validated;
       this.controlVersion++;
+      this.slowLearningSession = null;
       this.logAction(`Settings saved: room sensor ${names.sensor}; Quick heat ${names.quick} (${validated.quick.onOffset} to ${validated.quick.offOffset} °C); Slow heat ${names.slow} / ${validated.slow.onoffCapability || 'on/off disabled'} (${validated.slow.onOffset} to ${validated.slow.offOffset} °C), temperature control ${validated.slow.temperatureCapability || 'disabled'}; applies on the next update`);
     });
   }
@@ -167,39 +184,143 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
     const output = await api.getDevice({ id, $cache: false, $updateCache: false });
     // A switch change while fetching invalidates this pending output request.
     if (!this.enabled || this.stopped || version !== this.controlVersion) return;
-    const supported = capabilityId === 'onoff' ? isHeatingSwitch(output)
-      : isSlowHeatingDevice(output) && getSlowHeatControls(output).onoff.some(option => option.id === capabilityId);
-    if (!supported) throw new Error('The selected heating device no longer supports this on/off control.');
-    if (output.available === false || output.ready === false) throw new Error('The selected heating device is unavailable.');
-    if (output.capabilitiesObj?.[capabilityId]?.value !== value) {
-      await api.setCapabilityValue({ deviceId: id, capabilityId, value });
-      this.logAction(`${output.name || id}: ${capabilityId} -> ${value ? 'on' : 'off'}${reason ? '; ' + reason : ''}`);
+    const numeric = typeof value === 'number';
+    const controls = getSlowHeatControls(output);
+    const option = numeric ? controls.temperature.find(option => option.id === capabilityId) : null;
+    const supported = numeric ? isSlowHeatingDevice(output) && option
+      : capabilityId === 'onoff' ? isHeatingSwitch(output)
+        : isSlowHeatingDevice(output) && controls.onoff.some(option => option.id === capabilityId);
+    if (!supported) throw new Error('The selected heating device no longer supports this control.');
+    if (numeric && (!Number.isFinite(value) || value < option.min || value > option.max
+      || (Number.isFinite(option.step) && option.step > 0
+        && Math.abs((value - option.min) / option.step - Math.round((value - option.min) / option.step)) > 1e-8))) {
+      throw new Error('The learned correction is outside the selected control range or step.');
     }
+    if (output.available === false || output.ready === false) throw new Error('The selected heating device is unavailable.');
+    const previous = output.capabilitiesObj?.[capabilityId]?.value;
+    if (previous !== value) {
+      await api.setCapabilityValue({ deviceId: id, capabilityId, value });
+      this.logAction(`${output.name || id}: ${capabilityId} -> ${numeric ? `${value} K` : value ? 'on' : 'off'}${reason ? '; ' + reason : ''}`);
+    }
+    return { previous, changed: previous !== value };
   }
 
   async controlQuickHeat(target = this.getCapabilityValue('target_temperature')) {
     if (!this.enabled || this.stopped || !this.heating.quick.deviceId) return;
     const quick = this.heating.quick;
     const desired = resolveHeating(this.getCapabilityValue('measure_temperature'), target, quick.onOffset, quick.offOffset);
-    if (desired === undefined) return;
+    const version = this.controlVersion;
     try {
-      await this.writeHeatingOutput(quick.deviceId, desired, 'onoff', this.heatingReason('Quick heat', target, quick));
+      // Observe the actual switch even in the hysteresis band, when no command is needed.
+      const api = await this.homey.app.getDevicesApi();
+      const output = await api.getDevice({ id: quick.deviceId, $cache: false, $updateCache: false });
+      if (!this.enabled || this.stopped || version !== this.controlVersion) return;
+      if (!isHeatingSwitch(output) || output.available === false || output.ready === false) {
+        throw new Error('The selected Quick heat device is unavailable.');
+      }
+      this.observeQuickHeat(output.capabilitiesObj?.onoff?.value);
+      if (desired !== undefined) {
+        const result = await this.writeHeatingOutput(quick.deviceId, desired, 'onoff', this.heatingReason('Quick heat', target, quick));
+        if (!result || !this.enabled || this.stopped || version !== this.controlVersion) return;
+        this.observeQuickHeat(result.previous);
+        this.observeQuickHeat(desired);
+      }
     } catch (err) {
+      this.quickHeatObservation = null;
+      this.slowLearningSession = null;
       await this.updateWarning('Quick heat could not be updated. Check the selected heating device.');
       this.logFailure(`Quick heat output ${quick.deviceId} / onoff:`, err);
     }
   }
 
+  observeQuickHeat(on, now = Date.now()) {
+    const previous = this.quickHeatObservation;
+    const continuous = previous && now >= previous.lastAt && now - previous.lastAt <= 90000;
+    this.quickHeatObservation = typeof on === 'boolean' ? {
+      on, lastAt: now,
+      offSince: on ? null : continuous && previous.on === false ? previous.offSince : now,
+    } : null;
+    if (on !== false) this.slowLearningSession = null;
+  }
+
+  quickHeatAllowsLearning(now) {
+    if (!this.heating.quick.deviceId) return true;
+    const observation = this.quickHeatObservation;
+    return observation?.on === false && now >= observation.lastAt && now - observation.lastAt <= 90000
+      && now - observation.offSince >= 3600000;
+  }
+
   async controlSlowHeat(target = this.getCapabilityValue('target_temperature')) {
     const slow = this.heating.slow;
-    if (!this.enabled || this.stopped || !slow.deviceId || !slow.onoffCapability) return;
-    const desired = resolveHeating(this.getCapabilityValue('measure_temperature'), target, slow.onOffset, slow.offOffset);
-    if (desired === undefined) return;
+    if (!this.enabled || this.stopped || !slow.deviceId || (!slow.onoffCapability && !slow.temperatureCapability)) {
+      this.slowLearningSession = null;
+      return;
+    }
+    const version = this.controlVersion;
+    const temperature = this.getCapabilityValue('measure_temperature');
+    const desired = resolveHeating(temperature, target, slow.onOffset, slow.offOffset);
     try {
-      await this.writeHeatingOutput(slow.deviceId, desired, slow.onoffCapability, this.heatingReason('Slow heat', target, slow));
+      const api = await this.homey.app.getDevicesApi();
+      const output = await api.getDevice({ id: slow.deviceId, $cache: false, $updateCache: false });
+      if (!this.enabled || this.stopped || version !== this.controlVersion) return;
+      if (output.available === false || output.ready === false || !isSlowHeatingDevice(output)) {
+        throw new Error('The selected Slow heat device is unavailable.');
+      }
+      let on = output.capabilitiesObj?.[slow.onoffCapability]?.value === true;
+      if (!on) this.slowLearningSession = null;
+      let switchedOff = false;
+      if (slow.onoffCapability && desired !== undefined) {
+        const result = await this.writeHeatingOutput(slow.deviceId, desired, slow.onoffCapability, this.heatingReason('Slow heat', target, slow));
+        if (!result || !this.enabled || this.stopped || version !== this.controlVersion) return;
+        if (result.previous !== true) this.slowLearningSession = null;
+        switchedOff = desired === false && result.previous === true;
+        on = desired;
+      }
+      if (!slow.temperatureCapability || !Number.isFinite(temperature) || !Object.hasOwn(this.slowCorrections, target)) {
+        this.slowLearningSession = null;
+        return;
+      }
+      const appliedCorrection = this.slowCorrections[target];
+      const result = await this.writeHeatingOutput(slow.deviceId, appliedCorrection, slow.temperatureCapability, `Slow heat: stored correction for ${target} °C`);
+      if (!result || !this.enabled || this.stopped || version !== this.controlVersion) return;
+      if (result.changed) this.slowLearningSession = null;
+      const now = Date.now();
+      if (!this.quickHeatAllowsLearning(now)) {
+        this.slowLearningSession = null;
+        return;
+      }
+      const window = learningWindow(now, this.homey.geolocation?.getLatitude(), this.homey.geolocation?.getLongitude());
+      if (switchedOff && temperature > target + slow.offOffset && window) {
+        this.slowLearningSession = null;
+        await this.learnSlowCorrection(target, -1, 'switched off above the upper limit');
+      } else {
+        const observation = observeHeating(this.slowLearningSession, {
+          now, target, temperature, window,
+          on: on && temperature < target + slow.onOffset,
+        });
+        this.slowLearningSession = observation.session;
+        if (observation.increase) await this.learnSlowCorrection(target, 1, 'no temperature rise for two hours below the lower limit');
+      }
+      if (!this.enabled || this.stopped || version !== this.controlVersion) return;
+      if (this.slowCorrections[target] !== appliedCorrection) {
+        await this.writeHeatingOutput(slow.deviceId, this.slowCorrections[target], slow.temperatureCapability, `Slow heat: learned correction for ${target} °C`);
+      }
     } catch (err) {
-      await this.updateWarning('Slow heat could not be updated. Check the selected heating device and on/off control.');
+      this.slowLearningSession = null;
+      await this.updateWarning('Slow heat could not be updated. Check the selected heating device and controls.');
       this.logFailure(`Slow heat output ${slow.deviceId} / ${slow.onoffCapability}:`, err);
+    }
+  }
+
+  async learnSlowCorrection(target, delta, reason) {
+    const corrections = adjustCorrections(this.slowCorrections, target, delta);
+    if (corrections === this.slowCorrections) return;
+    await this.setStoreValue('slow_heat_corrections', corrections);
+    const previous = this.slowCorrections;
+    this.slowCorrections = corrections;
+    for (const [temperature, correction] of Object.entries(corrections).sort((a, b) => Number(a[0]) - Number(b[0]))) {
+      if (correction === previous[temperature]) continue;
+      this.logAction(`Slow heat learned: target ${temperature} °C, correction ${previous[temperature]} -> ${correction} K; ${Number(temperature) === target ? reason : `keep corrections in order after learning at ${target} °C`}`);
     }
   }
 
@@ -300,6 +421,7 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
   async onUninit() {
     const wasStopped = this.stopped;
     this.stopped = true;
+    this.slowLearningSession = null;
     this.generation++;
     if (this.refreshTimer) this.homey.clearTimeout(this.refreshTimer);
     this.detachSensor();

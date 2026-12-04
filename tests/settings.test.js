@@ -29,7 +29,7 @@ async function settingsPage(heating, options = {}) {
       onoff: [{ id: 'onoff', title: 'Power' }, { id: 'onoff.zone', title: 'Heating zone' }, { id: 'onoff.tank', title: 'Tank' }],
       temperature: [
         { id: 'target_temperature', title: 'Zone curve offset', units: 'K', min: -5, max: 5 },
-        { id: 'target_temperature.tank', title: 'Tank setpoint', units: '°C', min: 40, max: 65 },
+        { id: 'target_temperature.tank', title: 'Tank curve offset', units: 'K', min: -3, max: 3 },
       ],
     } }],
     switches: [
@@ -152,7 +152,7 @@ test('Slow heat lists every device control with disabled choices first and saves
   assert.equal(elements['slow-temperature'].options[0].text, 'Do not control temperature');
   assert.deepEqual(elements['slow-onoff'].options.map(option => option.value), ['', 'onoff', 'onoff.zone', 'onoff.tank']);
   assert.match(elements['slow-temperature'].options[1].text, /Zone curve offset.*-5 to 5 K/);
-  assert.match(elements['slow-temperature'].options[2].text, /Tank setpoint.*40 to 65 °C/);
+  assert.match(elements['slow-temperature'].options[2].text, /Tank curve offset.*-3 to 3 K/);
   elements['slow-onoff'].value = 'onoff.zone';
   elements['slow-temperature'].value = 'target_temperature';
   await elements['slow-onoff'].emit('change');

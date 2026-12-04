@@ -127,11 +127,14 @@
           </div>
           <p class="field-help" id="slow-range-help">Below: on · Above: off · Inside: unchanged.</p>
         </section>
-        <p class="field-help">Temperature control is not active yet.</p>
+        <p class="field-help">Select a K-offset control to apply a learned correction per target temperature.</p>
         <details class="settings-help">
           <summary>How Slow heat works</summary>
           <p>At a target of 20 °C, the default range is 19.8–20.2 °C. Below the range: on. Above the range: off. At either limit or within the range, the state stays unchanged.</p>
           <p>Disable on/off leaves the output untouched. Without a valid room temperature, the selected output switches off.</p>
+          <p>Corrections start at 0 K and stay between −5 and +5 K. Higher targets always have equal or higher corrections.</p>
+          <p>Learning runs from one hour after sunset until one hour before sunrise, using Homey's location. Switching off above the range lowers the correction by 1 K. Two hours on below the range without a temperature rise raises it by 1 K. A stable temperature within the range needs no adjustment.</p>
+          <p>Learning also requires Quick heat to have been continuously off for at least one hour, or no Quick heat device selected. Any Quick heat activity restarts that hour and the two-hour measurement. After startup, Quick heat must first be observed off for a full hour.</p>
         </details>
       </fieldset>
 
