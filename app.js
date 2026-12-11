@@ -31,17 +31,6 @@ module.exports = class VirtualThermostatApp extends Homey.App {
     }
   }
 
-  async requestSlowHeat(thermostat, enabled) {
-    if (this.stopping) throw new Error('App is stopping.');
-    const version = thermostat.controlVersion;
-    const card = this.homey.flow.getDeviceTriggerCard(enabled ? 'slow_heat_on_requested' : 'slow_heat_off_requested');
-    const flows = await card.getArgumentValues(thermostat);
-    if (!flows.length) return false;
-    if (this.stopping || thermostat.stopped || !thermostat.enabled || version !== thermostat.controlVersion) return false;
-    await card.trigger(thermostat);
-    return true;
-  }
-
   async getZones() {
     await this.getDevicesApi();
     if (this.stopping) throw new Error('App is stopping.');

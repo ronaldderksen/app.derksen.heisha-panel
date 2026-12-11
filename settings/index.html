@@ -10,7 +10,7 @@
   <body class="thermostat-settings">
     <header class="homey-header">
       <h1 class="homey-title">Virtual Thermostat</h1>
-      <p class="homey-subtitle">Set up the room temperature and heating devices for your thermostat.</p>
+      <p class="homey-subtitle">Choose the temperature sensors for your thermostat.</p>
       <button class="homey-button-secondary" id="reload" type="button">Refresh devices</button>
     </header>
     <form id="configuration" class="homey-form settings-form">
@@ -50,98 +50,6 @@
             <select class="homey-form-select" id="sensor" disabled></select>
           </div>
         </div>
-      </fieldset>
-
-      <fieldset class="homey-form-fieldset settings-section settings-section--quick">
-        <legend class="homey-form-legend">Quick heat</legend>
-        <div class="field-pair device-pair">
-          <div class="homey-form-group">
-            <label class="homey-form-label" for="quick-zone">Zone</label>
-            <select class="homey-form-select" id="quick-zone" disabled></select>
-          </div>
-          <div class="homey-form-group">
-            <label class="homey-form-label" for="quick-device">On/off device</label>
-            <select class="homey-form-select" id="quick-device" disabled></select>
-          </div>
-        </div>
-        <section class="offset-group" aria-labelledby="offset-title">
-          <h2 id="offset-title">Switching offsets</h2>
-          <div class="field-pair">
-            <div class="homey-form-group">
-              <label class="homey-form-label" for="quick-on">On offset (°C)</label>
-              <input class="homey-form-input" id="quick-on" type="number" min="-20" max="20" step="0.1" value="-1" aria-describedby="on-help" required disabled>
-              <p class="field-help" id="on-help">On below target + offset.</p>
-            </div>
-            <div class="homey-form-group">
-              <label class="homey-form-label" for="quick-off">Off offset (°C)</label>
-              <input class="homey-form-input" id="quick-off" type="number" min="-20" max="20" step="0.1" value="-0.2" aria-describedby="off-help" required disabled>
-              <p class="field-help" id="off-help">Off above target + offset.</p>
-            </div>
-          </div>
-          <details class="settings-help">
-            <summary>How Quick heat works</summary>
-            <p>The on offset must be lower than the off offset. Between the thresholds, the state stays unchanged. Without a valid room temperature, Quick heat switches off.</p>
-            <p>For a target of 20 °C and offsets −1 / −0.2 °C: on below 19 °C, off above 19.8 °C.</p>
-          </details>
-        </section>
-      </fieldset>
-
-      <fieldset class="homey-form-fieldset settings-section settings-section--slow">
-        <legend class="homey-form-legend">Slow heat</legend>
-        <div class="field-pair device-pair">
-          <div class="homey-form-group">
-            <label class="homey-form-label" for="slow-zone">Zone</label>
-            <select class="homey-form-select" id="slow-zone" disabled></select>
-          </div>
-          <div class="homey-form-group">
-            <label class="homey-form-label" for="slow-device">Heating device</label>
-            <select class="homey-form-select" id="slow-device" disabled></select>
-          </div>
-        </div>
-        <section class="offset-group" aria-labelledby="slow-controls-title">
-          <h2 id="slow-controls-title">Device controls</h2>
-          <p class="field-help">Slow heat on/off always uses the Slow heat requests on/off Flow triggers. For HeishaMon, connect these to Heat + hot water and Hot water only. Keep the heat pump powered on.</p>
-          <div class="field-pair">
-            <div class="homey-form-group">
-              <label class="homey-form-label" for="slow-temperature">Temperature control</label>
-              <select class="homey-form-select" id="slow-temperature" aria-describedby="slow-temperature-help" disabled></select>
-              <p class="field-help" id="slow-temperature-help">Offsets only: K with a range below and above zero.</p>
-            </div>
-          </div>
-        </section>
-        <section class="offset-group" aria-labelledby="slow-range-title">
-          <h2 id="slow-range-title">Control range (relative to target)</h2>
-          <div class="control-range">
-            <div class="homey-form-group">
-              <label class="homey-form-label" for="slow-lower">Lower offset (°C)</label>
-              <input class="homey-form-input" id="slow-lower" type="number" min="-20" max="20" step="0.1" value="-0.2" aria-describedby="slow-range-help" required disabled>
-            </div>
-            <span class="control-range-separator" aria-hidden="true">to</span>
-            <div class="homey-form-group">
-              <label class="homey-form-label" for="slow-upper">Upper offset (°C)</label>
-              <input class="homey-form-input" id="slow-upper" type="number" min="-20" max="20" step="0.1" value="0.2" aria-describedby="slow-range-help" required disabled>
-            </div>
-          </div>
-          <p class="field-help" id="slow-range-help">Below: on · Above: off · Inside: unchanged.</p>
-        </section>
-        <p class="field-help">Select a K-offset control to apply a learned correction per target temperature.</p>
-        <details class="settings-help">
-          <summary>How Slow heat works</summary>
-          <p>At a target of 20 °C, the default range is 19.8–20.2 °C. Below the range: on. Above the range: off. At either limit or within the range, the state stays unchanged.</p>
-          <p>Disable on/off leaves the output untouched. Without a valid room temperature, the selected output switches off.</p>
-          <p>Corrections start at 0 K and stay between −5 and +5 K. Higher targets always have equal or higher corrections.</p>
-          <p>Learning runs from one hour after sunset until one hour before sunrise, using Homey's location. Switching off above the range lowers the correction by 1 K. Two hours on below the range without a temperature rise raises it by 1 K. A stable temperature within the range needs no adjustment.</p>
-          <p>Learning also requires Quick heat to have been continuously off for at least one hour, or no Quick heat device selected. Any Quick heat activity restarts that hour and the two-hour measurement. After startup, Quick heat must first be observed off for a full hour.</p>
-        </details>
-        <section class="offset-group" aria-labelledby="slow-corrections-title">
-          <h2 id="slow-corrections-title">Learned corrections · 17–22.5 °C</h2>
-          <div id="slow-corrections" aria-live="polite"></div>
-          <div class="correction-actions">
-            <button type="button" id="slow-correction-minus" aria-label="Lower all corrections by 1 K" disabled>−</button>
-            <button type="button" id="slow-correction-plus" aria-label="Raise all corrections by 1 K" disabled>+</button>
-          </div>
-          <p class="field-help">+ raises all corrections by 1 K; − lowers them by 1 K, including targets outside this view.</p>
-        </section>
       </fieldset>
 
       <div class="settings-actions">

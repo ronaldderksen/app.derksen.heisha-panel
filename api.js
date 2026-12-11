@@ -1,8 +1,6 @@
 'use strict';
 
 const { isTemperatureSensor, getTemperatureMeasurements } = require('./lib/temperature');
-const { initialCorrections } = require('./lib/slow-learning');
-const { DEFAULT_HEATING, isHeatingSwitch, isSlowHeatingDevice, getSlowHeatControls } = require('./lib/heating');
 
 async function validateOutdoorSensor(homey, body) {
   if (!body || typeof body.deviceId !== 'string' || typeof body.capabilityId !== 'string'
@@ -32,8 +30,6 @@ module.exports = {
       id: device.getData().id,
       name: device.getName(),
       sensorId: device.getStoreValue('thermostat_configuration')?.sensorId ?? device.getStoreValue('temperature_sensor_id') ?? '',
-      slowCorrections: device.getStoreValue('slow_heat_corrections') || initialCorrections(),
-      heating: device.getStoreValue('thermostat_configuration')?.heating || DEFAULT_HEATING,
     }));
     const api = await homey.app.getDevicesApi();
     const [devices, zoneMap] = await Promise.all([
@@ -47,22 +43,11 @@ module.exports = {
     const zones = Object.values(zoneMap)
       .map(zone => ({ id: zone.id, name: zone.name }))
       .sort((a, b) => a.name.localeCompare(b.name));
-    const switches = Object.values(devices)
-      .filter(isHeatingSwitch)
-      .map(device => ({ id: device.id, name: device.name, available: device.available !== false, zoneId: device.zone || null }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const slowDevices = Object.values(devices)
-      .filter(isSlowHeatingDevice)
-      .map(device => ({
-        id: device.id, name: device.name, available: device.available !== false,
-        zoneId: device.zone || null, controls: getSlowHeatControls(device),
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name));
     const outdoorSensors = Object.values(devices).flatMap(getTemperatureMeasurements)
       .sort((a, b) => a.name.localeCompare(b.name));
     const outdoorSensor = homey.settings.get('outdoor_temperature_sensor')
       || { deviceId: '', capabilityId: '', zoneId: '' };
-    return { thermostats, sensors, zones, switches, slowDevices, outdoorSensors, outdoorSensor };
+    return { thermostats, sensors, zones, outdoorSensors, outdoorSensor };
   },
 
   async setOutdoorTemperatureSensor({ homey, body }) {
@@ -78,9 +63,9 @@ module.exports = {
       .find(thermostat => thermostat.getData().id === body.thermostatId);
     if (!device) throw new Error('This thermostat no longer exists. Reload the settings.');
     const outdoor = body.outdoorSensor === undefined ? null : await validateOutdoorSensor(homey, body.outdoorSensor);
-    await device.configure(body.sensorId, body.heating, body.slowCorrectionOffset);
+    await device.configure(body.sensorId);
     if (outdoor) storeOutdoorSensor(homey, outdoor);
-    return { success: true, slowCorrections: device.getStoreValue('slow_heat_corrections') || initialCorrections() };
+    return { success: true };
   },
 
   async setTemperatureSensor({ homey, body }) {

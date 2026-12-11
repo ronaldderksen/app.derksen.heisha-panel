@@ -11,7 +11,7 @@ function fixture() {
     getName: () => name,
     getStoreValue: key => key === 'temperature_sensor_id' && index === 0 ? 'sensor-a' : null,
     selectTemperatureSensor: async id => { writes.push({ name, id }); },
-    configure: async (sensorId, heating) => { writes.push({ name, sensorId, heating }); },
+    configure: async sensorId => { writes.push({ name, sensorId }); },
   }));
   const settings = new Map();
   const homey = {
@@ -36,8 +36,8 @@ test('settings list thermostats with their saved selection and only external tem
   assert.deepEqual(configuration.zones, [{ id: 'room', name: 'Living room' }, { id: 'upstairs', name: 'Upstairs' }]);
   assert.equal(configuration.thermostats[0].sensorId, 'sensor-a');
   assert.deepEqual(configuration.sensors.map(sensor => sensor.id), ['sensor-a']);
-  assert.deepEqual(configuration.switches.map(device => device.id), ['socket']);
-  assert.equal(configuration.thermostats[0].heating.quick.onOffset, -1);
+  assert.equal('switches' in configuration, false);
+  assert.equal('heating' in configuration.thermostats[0], false);
 });
 
 test('settings update only the selected thermostat and allow disconnecting its sensor', async () => {
@@ -55,14 +55,10 @@ test('settings reject malformed requests and deleted thermostats without changin
   assert.deepEqual(writes, []);
 });
 
-test('the configuration endpoint passes room sensor and heating choices to only the selected thermostat', async () => {
+test('configuration saves the room sensor for only the selected thermostat', async () => {
   const { homey, writes } = fixture();
-  const heating = {
-    quick: { deviceId: 'heater', zoneId: 'room', onOffset: -1, offOffset: -0.2 },
-    slow: { deviceId: 'slow', zoneId: 'upstairs' },
-  };
-  await api.setConfiguration({ homey, body: { thermostatId: 'thermostat-1', sensorId: 'sensor-a', heating } });
-  assert.deepEqual(writes, [{ name: 'Bedroom', sensorId: 'sensor-a', heating }]);
+  await api.setConfiguration({ homey, body: { thermostatId: 'thermostat-1', sensorId: 'sensor-a' } });
+  assert.deepEqual(writes, [{ name: 'Bedroom', sensorId: 'sensor-a' }]);
   await assert.rejects(api.setConfiguration({ homey, body: null }));
   await assert.rejects(api.setConfiguration({ homey, body: { thermostatId: 'gone', sensorId: '' } }));
 });
@@ -133,22 +129,4 @@ test('invalid outdoor settings do not save thermostat settings', async () => {
     thermostatId: 'thermostat-0', sensorId: '', heating: {}, outdoorSensor: { deviceId: 3 },
   } }), /Invalid outdoor/);
   assert.deepEqual(writes, []);
-});
-
-test('configuration exposes corrections and forwards the whole-range shift on Save', async () => {
-  const { homey } = fixture();
-  const corrections = { 5: -5, 18: -2, 21: 1, 35: 5 };
-  const device = homey.drivers.getDriver().getDevices()[0];
-  const getStoreValue = device.getStoreValue;
-  device.getStoreValue = key => key === 'slow_heat_corrections' ? corrections : getStoreValue(key);
-  let received;
-  device.configure = async (...args) => { received = args; };
-  homey.drivers.getDriver = () => ({ getDevices: () => [device] });
-  const configuration = await api.getConfiguration({ homey });
-  assert.deepEqual(configuration.thermostats[0].slowCorrections, corrections);
-  const result = await api.setConfiguration({ homey, body: {
-    thermostatId: 'thermostat-0', sensorId: '', heating: configuration.thermostats[0].heating, slowCorrectionOffset: -2,
-  } });
-  assert.equal(received[2], -2);
-  assert.deepEqual(result.slowCorrections, corrections);
 });

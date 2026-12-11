@@ -18,8 +18,7 @@
     "climate"
   ],
   "permissions": [
-    "homey:manager:api",
-    "homey:manager:geolocation"
+    "homey:manager:api"
   ],
   "images": {
     "small": "/assets/images/small.png",
@@ -51,42 +50,6 @@
   },
   "flow": {
     "triggers": [
-      {
-        "title": {
-          "en": "Slow heat requests off",
-          "nl": "Slow heat vraagt uit"
-        },
-        "hint": {
-          "en": "Connect this to HeishaMon Set operating mode: Hot water only.",
-          "nl": "Koppel dit aan HeishaMon Stel bedrijfsmodus in: Alleen warm water."
-        },
-        "args": [
-          {
-            "type": "device",
-            "name": "device",
-            "filter": "driver_id=virtual-thermostat"
-          }
-        ],
-        "id": "slow_heat_off_requested"
-      },
-      {
-        "title": {
-          "en": "Slow heat requests on",
-          "nl": "Slow heat vraagt aan"
-        },
-        "hint": {
-          "en": "Connect this to HeishaMon Set operating mode: Heat + hot water.",
-          "nl": "Koppel dit aan HeishaMon Stel bedrijfsmodus in: Verwarmen + warm water."
-        },
-        "args": [
-          {
-            "type": "device",
-            "name": "device",
-            "filter": "driver_id=virtual-thermostat"
-          }
-        ],
-        "id": "slow_heat_on_requested"
-      },
       {
         "title": {
           "en": "The target temperature changed",
@@ -122,7 +85,6 @@
       },
       "class": "thermostat",
       "capabilities": [
-        "onoff",
         "target_temperature",
         "measure_temperature",
         "measure_temperature.room",
@@ -164,45 +126,6 @@
     }
   ],
   "capabilities": {
-    "measure_slow_heat_control": {
-      "type": "number",
-      "title": {
-        "en": "Slow heat · Temperature control"
-      },
-      "getable": true,
-      "setable": false,
-      "uiComponent": "sensor"
-    },
-    "quick_heat_status": {
-      "type": "boolean",
-      "title": {
-        "en": "Quick heat · On/off"
-      },
-      "getable": true,
-      "setable": false,
-      "uiComponent": "sensor",
-      "titleTrue": {
-        "en": "On"
-      },
-      "titleFalse": {
-        "en": "Off"
-      }
-    },
-    "slow_heat_status": {
-      "type": "boolean",
-      "title": {
-        "en": "Slow heat · On/off"
-      },
-      "getable": true,
-      "setable": false,
-      "uiComponent": "sensor",
-      "titleTrue": {
-        "en": "On"
-      },
-      "titleFalse": {
-        "en": "Off"
-      }
-    },
     "temperature_sensor_name": {
       "type": "string",
       "title": {

@@ -84,8 +84,6 @@ body.thermostat-settings {
   background: var(--settings-surface);
 }
 
-#configuration .settings-section--quick { --section-accent: #d7782e; }
-#configuration .settings-section--slow { --section-accent: #6b74bb; }
 
 #configuration .settings-section > legend {
   width: auto;
@@ -152,32 +150,6 @@ body.thermostat-settings {
   opacity: 0.8;
 }
 
-#configuration .offset-group {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--settings-border);
-}
-
-#configuration .offset-group h2 {
-  margin: 0 0 7px;
-  font-size: 13px;
-  line-height: 1.35;
-  font-weight: 600;
-}
-
-#configuration .settings-help {
-  margin-top: 8px;
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-#configuration .settings-help summary {
-  cursor: pointer;
-  opacity: 0.8;
-}
-
-#configuration .settings-help p { margin: 6px 0; }
-
 #configuration .settings-actions {
   position: fixed;
   z-index: 20;
@@ -222,15 +194,6 @@ body.thermostat-settings {
 
 #configuration #save { width: 100%; }
 
-#configuration .control-range {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: 6px;
-  align-items: end;
-}
-
-#configuration .control-range-separator { padding-bottom: 9px; }
-
 @media (min-width: 360px) {
   #configuration .field-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #configuration .device-pair { grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.5fr); }
@@ -239,21 +202,3 @@ body.thermostat-settings {
 @media (prefers-color-scheme: dark) {
   #configuration .settings-actions { background: #1c1c1e; color: #fff; }
 }
-
-#slow-corrections {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(6, auto);
-  grid-auto-flow: column;
-  gap: 8px 2px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  font-size: 14px;
-  line-height: 1.6;
-  margin: 8px 0;
-}
-
-.correction-actions { display: flex; gap: 8px; }
-#configuration .correction-actions button { min-width: 48px; font-size: 20px; }
-
-#slow-corrections span { white-space: normal; }

@@ -9,7 +9,6 @@
     "@types/homey": "npm:homey-apps-sdk-v3-types@^1.8.4"
   },
   "dependencies": {
-    "homey-api": "^3.21.3",
-    "suncalc": "^2.1.4"
+    "homey-api": "^3.21.3"
   }
 }

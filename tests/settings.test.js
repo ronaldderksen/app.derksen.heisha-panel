@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-async function settingsPage(heating, options = {}) {
+async function settingsPage(unused, options = {}) {
   class Element {
     constructor() { this.options = []; this.handlers = {}; this.disabled = false; this.selected = ''; }
     replaceChildren(...options) { this.options = options; this.selected = options[0]?.value || ''; }
@@ -17,7 +17,7 @@ async function settingsPage(heating, options = {}) {
     addEventListener(event, handler) { this.handlers[event] = handler; }
     async emit(event) { await this.handlers[event]({ preventDefault() {} }); }
   }
-  const elements = Object.fromEntries(['thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration', 'quick-zone', 'quick-device', 'slow-zone', 'slow-device', 'quick-on', 'quick-off', 'slow-temperature', 'slow-lower', 'slow-upper', 'outdoor-zone', 'outdoor-sensor', 'outdoor-status', 'slow-corrections', 'slow-correction-minus', 'slow-correction-plus'].map(id => [id, new Element()]));
+  const elements = Object.fromEntries(['thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration', 'outdoor-zone', 'outdoor-sensor', 'outdoor-status'].map(id => [id, new Element()]));
   const writes = [];
   const configuration = {
     outdoorSensor: options.outdoorSensor || { deviceId: '', capabilityId: '', zoneId: '' },
@@ -25,19 +25,8 @@ async function settingsPage(heating, options = {}) {
       { id: 'outside/measure_temperature', deviceId: 'outside', capabilityId: 'measure_temperature', name: 'Outside sensor', zoneId: 'room' },
       { id: 'heatpump/measure_temperature.outdoor', deviceId: 'heatpump', capabilityId: 'measure_temperature.outdoor', name: 'Heat pump — Outdoor temperature', zoneId: 'child' },
     ],
-    thermostats: [{ id: 'thermostat', name: 'Thermostat', sensorId: 'living', heating, slowCorrections: options.slowCorrections || {} }],
+    thermostats: [{ id: 'thermostat', name: 'Thermostat', sensorId: 'living' }],
     zones: [{ id: 'room', name: 'Room' }, { id: 'child', name: 'Child zone' }, { id: 'empty', name: 'Empty zone' }],
-    slowDevices: [{ id: 'slow-output', name: 'Slow heater', zoneId: 'child', controls: {
-      onoff: [{ id: 'onoff', title: 'Power' }, { id: 'onoff.zone', title: 'Heating zone' }, { id: 'onoff.tank', title: 'Tank' }],
-      temperature: [
-        { id: 'target_temperature', title: 'Zone curve offset', units: 'K', min: -5, max: 5 },
-        { id: 'target_temperature.tank', title: 'Tank curve offset', units: 'K', min: -3, max: 3 },
-      ],
-    } }],
-    switches: [
-      { id: 'quick-output', name: 'Quick heater', zoneId: 'room' },
-      { id: 'slow-output', name: 'Slow heater', zoneId: 'child' },
-    ],
     sensors: [
       { id: 'living', name: 'Living room', zoneId: 'room' },
       { id: 'bedroom', name: 'Bedroom', zoneId: 'child' },
@@ -47,8 +36,6 @@ async function settingsPage(heating, options = {}) {
   if (options.empty) {
     configuration.thermostats = [];
     configuration.sensors = [];
-    configuration.switches = [];
-    configuration.slowDevices = [];
   }
   const context = {
     document: { getElementById: id => elements[id], createElement: () => new Element() },
@@ -100,94 +87,11 @@ test('all zones, no zone and empty zones are handled without changing saved sele
   assert.equal(writes.length, 0);
 });
 
-test('Quick heat and Slow heat have independent zone filters and are saved with both offsets', async () => {
-  const { elements, writes } = await settingsPage();
-  elements['quick-zone'].value = 'room';
-  await elements['quick-zone'].emit('change');
-  assert.ok(elements['quick-device'].options.some(option => option.value === 'quick-output'));
-  assert.ok(!elements['quick-device'].options.some(option => option.value === 'slow-output'));
-  elements['quick-device'].value = 'quick-output';
-  await elements['quick-device'].emit('change');
-  elements['slow-zone'].value = 'child';
-  await elements['slow-zone'].emit('change');
-  elements['slow-device'].value = 'slow-output';
-  await elements['slow-device'].emit('change');
-  elements['quick-on'].value = '-1.5';
-  elements['quick-off'].value = '-0.3';
-  await elements['quick-on'].emit('input');
-  assert.equal(elements.save.disabled, false);
-  await elements.configuration.emit('submit');
-  assert.equal(writes[0].heating.quick.deviceId, 'quick-output');
-  assert.equal(writes[0].heating.quick.zoneId, 'room');
-  assert.equal(writes[0].heating.quick.onOffset, -1.5);
-  assert.equal(writes[0].heating.quick.offOffset, -0.3);
-  assert.equal(writes[0].heating.slow.deviceId, 'slow-output');
-  assert.equal(writes[0].heating.slow.zoneId, 'child');
-  assert.equal(writes[0].sensorId, 'living');
-});
 
-test('invalid offset ordering disables Save without sending a configuration', async () => {
-  const { elements, writes } = await settingsPage();
-  elements['quick-on'].value = '0.5';
-  elements['quick-off'].value = '-0.5';
-  await elements['quick-on'].emit('input');
-  assert.equal(elements.save.disabled, true);
-  await elements.configuration.emit('submit');
-  assert.equal(writes.length, 0);
-  assert.match(elements.status.textContent, /lower\/on offset must be lower/);
-});
 
-test('changing heating selections makes no diagnostic request or configuration update before Save', async () => {
-  const { elements, writes } = await settingsPage();
-  elements['quick-device'].value = 'quick-output';
-  await elements['quick-device'].emit('change');
-  elements['slow-device'].value = 'slow-output';
-  await elements['slow-device'].emit('change');
-  assert.equal(writes.length, 0);
-});
 
-test('Slow heat lists temperature controls and saves without an on/off selection', async () => {
-  const { elements, writes } = await settingsPage();
-  elements['slow-device'].value = 'slow-output';
-  await elements['slow-device'].emit('change');
-  assert.equal(elements['slow-temperature'].options[0].text, 'Do not control temperature');
-  assert.match(elements['slow-temperature'].options[1].text, /Zone curve offset.*-5 to 5 K/);
-  assert.match(elements['slow-temperature'].options[2].text, /Tank curve offset.*-3 to 3 K/);
-  elements['slow-temperature'].value = 'target_temperature';
-  await elements['slow-temperature'].emit('change');
-  await elements.configuration.emit('submit');
-  assert.equal(writes[0].heating.slow.temperatureCapability, 'target_temperature');
-});
 
-test('saved Slow heat controls are restored and removing its device resets both choices', async () => {
-  const { elements, writes } = await settingsPage({
-    quick: { deviceId: '', zoneId: '', onOffset: -1, offOffset: -0.2 },
-    slow: { deviceId: 'slow-output', zoneId: 'child', onoffCapability: 'onoff.zone', temperatureCapability: 'target_temperature' },
-  });
-  assert.equal(elements['slow-temperature'].value, 'target_temperature');
-  elements['slow-device'].value = '';
-  await elements['slow-device'].emit('change');
-  assert.equal(elements['slow-temperature'].value, '');
-  await elements.configuration.emit('submit');
-  assert.equal(writes[0].heating.slow.temperatureCapability, '');
-});
 
-test('Slow heat range defaults to ±0.2 °C, saves custom limits and rejects inverted limits', async () => {
-  const { elements, writes } = await settingsPage();
-  assert.equal(elements['slow-lower'].value, '-0.2');
-  assert.equal(elements['slow-upper'].value, '0.2');
-  elements['slow-lower'].value = '-0.3';
-  elements['slow-upper'].value = '0.4';
-  await elements['slow-lower'].emit('input');
-  await elements.configuration.emit('submit');
-  assert.equal(writes[0].heating.slow.onOffset, -0.3);
-  assert.equal(writes[0].heating.slow.offOffset, 0.4);
-  elements['slow-lower'].value = '0.5';
-  await elements['slow-lower'].emit('input');
-  assert.equal(elements.save.disabled, true);
-  await elements.configuration.emit('submit');
-  assert.equal(writes.length, 1);
-});
 
 test('an empty installation prompts adding a thermostat instead of changing zones', async () => {
   const { elements } = await settingsPage(undefined, { empty: true });
@@ -233,39 +137,11 @@ test('one Save submits both the global sensor and selected thermostat in a singl
   const { elements, writes } = await settingsPage();
   elements['outdoor-sensor'].value = 'outside/measure_temperature';
   await elements['outdoor-sensor'].emit('change');
-  elements['quick-device'].value = 'quick-output';
-  await elements['quick-device'].emit('change');
   await elements.configuration.emit('submit');
   assert.equal(writes.length, 1);
   assert.equal(writes[0].thermostatId, 'thermostat');
   assert.equal(writes[0].outdoorSensor.deviceId, 'outside');
   assert.equal(writes[0].outdoorSensor.capabilityId, 'measure_temperature');
-  assert.equal(writes[0].heating.quick.deviceId, 'quick-output');
+  assert.equal('heating' in writes[0], false);
   assert.equal(elements.status.textContent, 'Settings saved.');
-});
-
-
-test('correction preview clips without losing values when clicks are reversed before Save', async () => {
-  const { elements, writes } = await settingsPage(undefined, { slowCorrections: { 18: -5, 19: 4, 20: 5, 21: 0, 5: -5, 35: 5 } });
-  const original = elements['slow-corrections'].textContent;
-  assert.equal(elements['slow-corrections'].options.length, 12);
-  assert.match(original, /17.0 °C/);
-  assert.match(original, /22.0 °C/);
-  assert.match(original, /18.0 °C\n-5 K/);
-  assert.match(original, /21.0 °C\n 0 K/);
-  assert.match(original, /22.5 °C/);
-  assert.doesNotMatch(original, /35.0|16.5|23.0/);
-  await elements['slow-correction-plus'].emit('click');
-  await elements['slow-correction-plus'].emit('click');
-  assert.match(elements['slow-corrections'].textContent, /19.0 °C\n 5 K/);
-  assert.equal(writes.length, 0);
-  await elements['slow-correction-minus'].emit('click');
-  await elements['slow-correction-minus'].emit('click');
-  assert.equal(elements['slow-corrections'].textContent, original);
-  await elements.configuration.emit('submit');
-  assert.equal(writes[0].slowCorrectionOffset, 0);
-  await elements['slow-correction-minus'].emit('click');
-  await elements.configuration.emit('submit');
-  assert.equal(writes[1].slowCorrectionOffset, -1);
-  assert.match(elements['slow-corrections'].textContent, /19.0 °C\n 3 K/);
 });

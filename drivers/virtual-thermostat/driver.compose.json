@@ -4,7 +4,6 @@
   },
   "class": "thermostat",
   "capabilities": [
-    "onoff",
     "target_temperature",
     "measure_temperature",
     "measure_temperature.room",
@@ -12,7 +11,9 @@
   ],
   "capabilitiesOptions": {
     "measure_temperature.room": {
-      "title": { "en": "Room temperature" },
+      "title": {
+        "en": "Room temperature"
+      },
       "preventInsights": true
     },
     "target_temperature": {
