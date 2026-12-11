@@ -1,0 +1,17 @@
+{
+  "title": {
+    "en": "Slow heat requests on",
+    "nl": "Slow heat vraagt aan"
+  },
+  "hint": {
+    "en": "Connect this to HeishaMon Set operating mode: Heat + hot water.",
+    "nl": "Koppel dit aan HeishaMon Stel bedrijfsmodus in: Verwarmen + warm water."
+  },
+  "args": [
+    {
+      "type": "device",
+      "name": "device",
+      "filter": "driver_id=virtual-thermostat"
+    }
+  ]
+}

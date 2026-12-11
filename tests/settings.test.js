@@ -17,7 +17,7 @@ async function settingsPage(heating, options = {}) {
     addEventListener(event, handler) { this.handlers[event] = handler; }
     async emit(event) { await this.handlers[event]({ preventDefault() {} }); }
   }
-  const elements = Object.fromEntries(['thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration', 'quick-zone', 'quick-device', 'slow-zone', 'slow-device', 'quick-on', 'quick-off', 'slow-onoff', 'slow-temperature', 'slow-lower', 'slow-upper', 'outdoor-zone', 'outdoor-sensor', 'outdoor-status', 'slow-corrections', 'slow-correction-minus', 'slow-correction-plus'].map(id => [id, new Element()]));
+  const elements = Object.fromEntries(['thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration', 'quick-zone', 'quick-device', 'slow-zone', 'slow-device', 'quick-on', 'quick-off', 'slow-temperature', 'slow-lower', 'slow-upper', 'outdoor-zone', 'outdoor-sensor', 'outdoor-status', 'slow-corrections', 'slow-correction-minus', 'slow-correction-plus'].map(id => [id, new Element()]));
   const writes = [];
   const configuration = {
     outdoorSensor: options.outdoorSensor || { deviceId: '', capabilityId: '', zoneId: '' },
@@ -146,21 +146,16 @@ test('changing heating selections makes no diagnostic request or configuration u
   assert.equal(writes.length, 0);
 });
 
-test('Slow heat lists every device control with disabled choices first and saves both capability IDs', async () => {
+test('Slow heat lists temperature controls and saves without an on/off selection', async () => {
   const { elements, writes } = await settingsPage();
   elements['slow-device'].value = 'slow-output';
   await elements['slow-device'].emit('change');
-  assert.equal(elements['slow-onoff'].options[0].text, 'Disable on/off');
   assert.equal(elements['slow-temperature'].options[0].text, 'Do not control temperature');
-  assert.deepEqual(elements['slow-onoff'].options.map(option => option.value), ['', 'onoff', 'onoff.zone', 'onoff.tank']);
   assert.match(elements['slow-temperature'].options[1].text, /Zone curve offset.*-5 to 5 K/);
   assert.match(elements['slow-temperature'].options[2].text, /Tank curve offset.*-3 to 3 K/);
-  elements['slow-onoff'].value = 'onoff.zone';
   elements['slow-temperature'].value = 'target_temperature';
-  await elements['slow-onoff'].emit('change');
   await elements['slow-temperature'].emit('change');
   await elements.configuration.emit('submit');
-  assert.equal(writes[0].heating.slow.onoffCapability, 'onoff.zone');
   assert.equal(writes[0].heating.slow.temperatureCapability, 'target_temperature');
 });
 
@@ -169,15 +164,11 @@ test('saved Slow heat controls are restored and removing its device resets both 
     quick: { deviceId: '', zoneId: '', onOffset: -1, offOffset: -0.2 },
     slow: { deviceId: 'slow-output', zoneId: 'child', onoffCapability: 'onoff.zone', temperatureCapability: 'target_temperature' },
   });
-  assert.equal(elements['slow-onoff'].value, 'onoff.zone');
   assert.equal(elements['slow-temperature'].value, 'target_temperature');
   elements['slow-device'].value = '';
   await elements['slow-device'].emit('change');
-  assert.equal(elements['slow-onoff'].value, '');
   assert.equal(elements['slow-temperature'].value, '');
-  assert.equal(elements['slow-onoff'].disabled, true);
   await elements.configuration.emit('submit');
-  assert.equal(writes[0].heating.slow.onoffCapability, '');
   assert.equal(writes[0].heating.slow.temperatureCapability, '');
 });
 

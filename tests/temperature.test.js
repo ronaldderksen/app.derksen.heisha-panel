@@ -23,7 +23,17 @@ function fixture() {
       this.store = {};
       this.homey = {
         settings: { get: () => null },
-        app: { getDevicesApi: async () => (this.devicesApi ||= { getDevice: async ({ id }) => {
+        app: { requestSlowHeat: async (thermostat, enabled) => {
+          const output = sensors.get(thermostat.heating.slow.deviceId);
+          if (!output || !output.capabilities.includes('onoff.zone')) return false;
+          const capabilityId = output.capabilities.includes('onoff.zone') ? 'onoff.zone' : 'onoff';
+          if (!output.capabilities.includes(capabilityId)) return false;
+          if (output.failWrites) throw new Error('Output write failed');
+          // Simulate the user's Flow, independently of thermostat output writes.
+          writes.push({ deviceId: output.id, value: enabled, ...(capabilityId === 'onoff' ? {} : { capabilityId }) });
+          output.capabilitiesObj[capabilityId].value = enabled;
+          return true;
+        }, getDevicesApi: async () => (this.devicesApi ||= { getDevice: async ({ id }) => {
           if (!sensors.has(id)) throw new Error('Missing sensor');
           return sensors.get(id);
         }, setCapabilityValue: async ({ deviceId, capabilityId = 'onoff', value }) => {
@@ -327,7 +337,7 @@ test('a write failure on the previous heater does not block saving a replacement
   await device.onUninit();
 });
 
-test('Slow heat stores sub-capability choices, skips matching outputs and rejects wrong controls', async () => {
+test('Slow heat keeps temperature controls and ignores legacy on/off selections', async () => {
   const { device, sensor, heater, writes } = fixture();
   sensor('Room', 18);
   const output = heater('slow');
@@ -339,17 +349,17 @@ test('Slow heat stores sub-capability choices, skips matching outputs and reject
   settings.slow.onoffCapability = 'onoff.zone';
   settings.slow.temperatureCapability = 'target_temperature';
   await configureAndRefresh(device, 'Room', settings);
-  assert.equal(device.store.thermostat_configuration.heating.slow.onoffCapability, 'onoff.zone');
+  assert.equal(device.store.thermostat_configuration.heating.slow.onoffCapability, undefined);
   assert.equal(device.store.thermostat_configuration.heating.slow.temperatureCapability, 'target_temperature');
   assert.deepEqual(writes, []);
-  await assert.rejects(device.configure('Room', { ...settings, slow: { ...settings.slow, onoffCapability: 'onoff.missing' } }));
+  await device.configure('Room', { ...settings, slow: { ...settings.slow, onoffCapability: 'onoff.missing' } });
   output.capabilitiesObj.target_temperature.setable = false;
   await assert.rejects(device.configure('Room', settings));
   assert.deepEqual(writes, []);
   await device.onUninit();
 });
 
-test('Slow heat supports a temperature-only device when on/off is disabled', async () => {
+test('Slow heat supports temperature-only devices with switching delegated to Flows', async () => {
   const { device, sensor, heater, writes } = fixture();
   sensor('Room', 18);
   const output = heater('slow');
@@ -381,7 +391,7 @@ function zoneHeater(heater) {
   return output;
 }
 
-test('Slow heat controls only the selected switch below and above its range, preserving state inside', async () => {
+test('Slow heat Flows switch outside the range and preserve state at and between boundaries', async () => {
   const { device, sensor, heater, writes } = fixture();
   const source = sensor('Room', 19.7);
   const output = zoneHeater(heater);
@@ -432,7 +442,7 @@ test('Slow heat reacts to target changes, shuts off on missing readings, and ret
   await device.onUninit();
 });
 
-test('disabling Slow heat only saves settings and leaves the previous control untouched', async () => {
+test('legacy on/off settings are ignored and Slow heat continues through Flows', async () => {
   const { device, sensor, heater, writes } = fixture();
   const source = sensor('Room', 18);
   const output = zoneHeater(heater);
@@ -445,7 +455,8 @@ test('disabling Slow heat only saves settings and leaves the previous control un
   assert.equal(output.capabilitiesObj['onoff.zone'].value, true);
   source.subscriptions.at(-1).listener(30);
   await device.work;
-  assert.equal(writes.length, 1);
+  assert.equal(writes.length, 2);
+  assert.equal(writes.at(-1).value, false);
   await device.onUninit();
 });
 
@@ -612,7 +623,7 @@ test('Save only stores settings even when the previous Slow heat control rejects
   const settings = slowZoneSettings();
   settings.slow.onoffCapability = 'onoff.tank';
   await device.configure('Room', settings);
-  assert.equal(device.store.thermostat_configuration.heating.slow.onoffCapability, 'onoff.tank');
+  assert.equal(device.store.thermostat_configuration.heating.slow.onoffCapability, undefined);
   assert.equal(writes.length, previousWrites);
 });
 
@@ -1213,33 +1224,122 @@ test('saving a manual correction offset shifts all targets, clips at limits and 
   await device.onUninit();
 });
 
-test('Slow heat controls HeishaMon power directly and retries failed writes', async () => {
+test('HeishaMon space heating preserves pump power, retries mode changes and refuses cooling', async () => {
   const { device, sensor, heater, writes } = fixture();
   const source = sensor('Room', 19);
   const output = heater('heishamon');
   output.driverId = 'homey:app:nl.alexredwood.aquarea-heishamon:heishamon';
   output.class = 'heatpump';
-  output.capabilities = ['heishamon_power'];
-  output.capabilitiesObj = { heishamon_power: { type: 'boolean', setable: true, value: false } };
-  await device.onInit();
-  device.values.target_temperature = 20;
-  const heating = {
-    quick: { ...heatingHelpers.DEFAULT_HEATING.quick },
-    slow: { ...heatingHelpers.DEFAULT_HEATING.slow, deviceId: 'heishamon', onoffCapability: 'heishamon_power' },
+  output.capabilities = ['heishamon_power', 'heishamon_operating_mode'];
+  output.capabilitiesObj = {
+    heishamon_power: { type: 'boolean', setable: true, value: true },
+    heishamon_operating_mode: { type: 'enum', setable: false, value: 'dhw' },
   };
-  await device.configure('Room', heating);
-  assert.equal(writes.length, 0);
+  const modes = [];
+  await device.onInit();
+  device.homey.app.requestSlowHeat = async (thermostat, enabled) => {
+    assert.equal(thermostat, device);
+    if (output.failWrites) throw new Error('Rejected');
+    const mode = enabled ? 'heat_dhw' : 'dhw';
+    modes.push(mode);
+    output.capabilitiesObj.heishamon_operating_mode.value = mode;
+    return true;
+  };
+  device.values.target_temperature = 20;
+  await device.configure('Room', {
+    quick: { ...heatingHelpers.DEFAULT_HEATING.quick },
+    slow: { ...heatingHelpers.DEFAULT_HEATING.slow, deviceId: 'heishamon', onoffCapability: 'heishamon_space_heating' },
+  });
+  assert.deepEqual(modes, []);
   await device.refreshTemperature();
-  assert.deepEqual(writes, [{ deviceId: 'heishamon', capabilityId: 'heishamon_power', value: true }]);
+  assert.deepEqual(modes, ['heat_dhw']);
+  assert.equal(device.values.slow_heat_status, true);
   await device.refreshTemperature();
-  assert.equal(writes.length, 1);
+  assert.equal(modes.length, 1);
   source.capabilitiesObj.measure_temperature.value = 21;
   output.failWrites = true;
   await device.refreshTemperature();
-  assert.equal(writes.length, 1);
-  assert.ok(device.warning);
+  assert.equal(modes.length, 1);
   output.failWrites = false;
   await device.refreshTemperature();
-  assert.deepEqual(writes.at(-1), { deviceId: 'heishamon', capabilityId: 'heishamon_power', value: false });
+  assert.deepEqual(modes, ['heat_dhw', 'dhw']);
+  assert.equal(device.values.slow_heat_status, false);
+  output.capabilitiesObj.heishamon_operating_mode.value = 'cool_dhw';
+  source.capabilitiesObj.measure_temperature.value = 19;
+  await device.refreshTemperature();
+  assert.equal(modes.length, 2);
+  output.capabilitiesObj.heishamon_operating_mode.value = 'dhw';
+  output.capabilitiesObj.heishamon_power.value = false;
+  await device.refreshTemperature();
+  assert.equal(modes.length, 2);
+  assert.deepEqual(writes, []);
+  await device.onUninit();
+});
+
+test('a Flow request does not report heating on before HeishaMon confirms its mode', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  sensor('Room', 19);
+  const output = heater('heishamon');
+  output.driverId = 'homey:app:nl.alexredwood.aquarea-heishamon:heishamon';
+  output.capabilities = ['heishamon_power', 'heishamon_operating_mode'];
+  output.capabilitiesObj = {
+    heishamon_power: { type: 'boolean', value: true },
+    heishamon_operating_mode: { type: 'enum', value: 'dhw' },
+  };
+  let requests = 0;
+  await device.onInit();
+  device.homey.app.requestSlowHeat = async () => { requests++; return true; };
+  device.values.target_temperature = 20;
+  await device.configure('Room', {
+    quick: { ...heatingHelpers.DEFAULT_HEATING.quick },
+    slow: { ...heatingHelpers.DEFAULT_HEATING.slow, deviceId: 'heishamon', onoffCapability: 'heishamon_space_heating' },
+  });
+  await device.refreshTemperature();
+  assert.equal(requests, 1);
+  assert.equal(device.values.slow_heat_status, false);
+  assert.equal(device.slowLearningSession, null);
+  output.capabilitiesObj.heishamon_operating_mode.value = 'heat_dhw';
+  await device.refreshTemperature();
+  assert.equal(requests, 1);
+  assert.equal(device.values.slow_heat_status, true);
+  assert.deepEqual(writes, []);
+  await device.onUninit();
+});
+
+test('Slow heat always requests Flows without a selected output and ignores old switch settings', async () => {
+  const { device, sensor, writes } = fixture();
+  const source = sensor('Room', 19);
+  await device.onInit();
+  const requests = [];
+  device.homey.app.requestSlowHeat = async (thermostat, enabled) => {
+    assert.equal(thermostat, device);
+    requests.push(enabled);
+    return true;
+  };
+  device.values.target_temperature = 20;
+  await device.configure('Room', {
+    quick: { ...heatingHelpers.DEFAULT_HEATING.quick },
+    slow: { ...heatingHelpers.DEFAULT_HEATING.slow, onoffCapability: 'heishamon_power' },
+  });
+  assert.equal(Object.hasOwn(device.heating.slow, 'onoffCapability'), false);
+  assert.deepEqual(requests, []);
+  await device.refreshTemperature();
+  assert.deepEqual(requests, [true]);
+  await device.refreshTemperature();
+  assert.deepEqual(requests, [true]);
+  source.subscriptions.at(-1).listener(20);
+  await device.work;
+  assert.deepEqual(requests, [true]);
+  source.subscriptions.at(-1).listener(21);
+  await device.work;
+  assert.deepEqual(requests, [true, false]);
+  source.subscriptions.at(-1).listener(19);
+  await device.work;
+  assert.deepEqual(requests, [true, false, true]);
+  await device.listeners.onoff(false);
+  source.subscriptions.at(-1).listener(21);
+  await device.work;
+  assert.deepEqual(requests, [true, false, true]);
+  assert.deepEqual(writes, []);
   await device.onUninit();
 });

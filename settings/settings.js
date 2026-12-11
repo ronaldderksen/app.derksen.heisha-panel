@@ -10,7 +10,6 @@ function onHomeyReady(Homey) {
   const outdoor = { zone: get('outdoor-zone'), device: get('outdoor-sensor') };
   const onOffset = get('quick-on');
   const offOffset = get('quick-off');
-  const slowOnoff = get('slow-onoff');
   const slowTemperature = get('slow-temperature');
   const slowLower = get('slow-lower');
   const slowUpper = get('slow-upper');
@@ -33,7 +32,7 @@ function onHomeyReady(Homey) {
   const quick = { zone: get('quick-zone'), device: get('quick-device') };
   const slow = { zone: get('slow-zone'), device: get('slow-device') };
   const pickers = [sensor, quick, slow];
-  const controls = [thermostat, ...pickers.flatMap(picker => [picker.zone, picker.device]), onOffset, offOffset, slowOnoff, slowTemperature, slowLower, slowUpper, correctionMinus, correctionPlus, save, reload];
+  const controls = [thermostat, ...pickers.flatMap(picker => [picker.zone, picker.device]), onOffset, offOffset, slowTemperature, slowLower, slowUpper, correctionMinus, correctionPlus, save, reload];
   let configuration;
   let busy = false;
 
@@ -68,7 +67,7 @@ function onHomeyReady(Homey) {
     for (const control of controls) control.disabled = value || !selectedThermostat();
     reload.disabled = value;
     outdoor.zone.disabled = outdoor.device.disabled = value || !configuration;
-    slowOnoff.disabled = slowTemperature.disabled = value || !selectedThermostat()
+    slowTemperature.disabled = value || !selectedThermostat()
       || !configuration?.slowDevices?.some(device => device.id === slow.device.value);
     updateSave();
   }
@@ -95,7 +94,6 @@ function onHomeyReady(Homey) {
       select.value = selectedId || '';
       select.disabled = busy || !device || !selectedThermostat();
     }
-    fill(slowOnoff, device?.controls?.onoff, 'Disable on/off', saved.onoffCapability);
     fill(slowTemperature, device?.controls?.temperature, 'Do not control temperature', saved.temperatureCapability);
   }
 
@@ -118,7 +116,7 @@ function onHomeyReady(Homey) {
     else if (picker.device.value === '__choose__') feedback.textContent = 'Choose a device in this zone, then press Save.';
     if (picker === slow) {
       populateSlowControls(picker.device.value === candidate
-        ? { onoffCapability: slowOnoff.value, temperatureCapability: slowTemperature.value } : {});
+        ? { temperatureCapability: slowTemperature.value } : {});
     }
     updateSave();
   }
@@ -189,7 +187,7 @@ function onHomeyReady(Homey) {
       if (picker === slow) populateSlowControls();
     });
   }
-  for (const select of [slowOnoff, slowTemperature]) select.addEventListener('change', () => {
+  for (const select of [slowTemperature]) select.addEventListener('change', () => {
     status.textContent = 'Press Save to apply these settings.';
   });
   for (const input of [onOffset, offOffset, slowLower, slowUpper]) input.addEventListener('input', () => {
@@ -217,7 +215,7 @@ function onHomeyReady(Homey) {
       outdoorSensor,
       heating: {
         quick: { deviceId: quick.device.value, zoneId: quick.zone.value, onOffset: Number(onOffset.value), offOffset: Number(offOffset.value) },
-        slow: { deviceId: slow.device.value, zoneId: slow.zone.value, onoffCapability: slowOnoff.value, temperatureCapability: slowTemperature.value, onOffset: Number(slowLower.value), offOffset: Number(slowUpper.value) },
+        slow: { deviceId: slow.device.value, zoneId: slow.zone.value, temperatureCapability: slowTemperature.value, onOffset: Number(slowLower.value), offOffset: Number(slowUpper.value) },
       },
     } : outdoorSensor;
     setBusy(true);

@@ -94,3 +94,38 @@ test('a pending zones request cannot issue API work once shutdown has started', 
   await Promise.all([app.onUninit(), rejected]);
   assert.equal(zoneCalls, 0);
 });
+
+test('space heating triggers the thermostat request cards without privileged Flow API calls', async () => {
+  const app = fixture(async () => { throw new Error('Must not create a Web API session'); });
+  const thermostat = { enabled: true, stopped: false, controlVersion: 1 };
+  const requests = [];
+  let connected = true;
+  app.homey = { flow: { getDeviceTriggerCard: id => ({
+    getArgumentValues: async device => {
+      assert.equal(device, thermostat);
+      return connected ? [{}] : [];
+    },
+    trigger: async device => { assert.equal(device, thermostat); requests.push(id); },
+  }) } };
+  assert.equal(await app.requestSlowHeat(thermostat, true), true);
+  assert.equal(await app.requestSlowHeat(thermostat, false), true);
+  assert.deepEqual(requests, ['slow_heat_on_requested', 'slow_heat_off_requested']);
+  connected = false;
+  assert.equal(await app.requestSlowHeat(thermostat, true), false);
+  connected = true;
+  thermostat.enabled = false;
+  assert.equal(await app.requestSlowHeat(thermostat, true), false);
+  assert.equal(requests.length, 2);
+  app.stopping = true;
+  await assert.rejects(app.requestSlowHeat(thermostat, true), /stopping/);
+});
+
+test('changing thermostat settings during Flow lookup cancels the request', async () => {
+  const app = fixture(async () => {});
+  const thermostat = { enabled: true, stopped: false, controlVersion: 1 };
+  app.homey = { flow: { getDeviceTriggerCard: () => ({
+    getArgumentValues: async () => { thermostat.controlVersion++; return [{}]; },
+    trigger: async () => { assert.fail('Outdated request'); },
+  }) } };
+  assert.equal(await app.requestSlowHeat(thermostat, true), false);
+});

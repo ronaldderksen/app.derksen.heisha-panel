@@ -92,9 +92,9 @@ test('Slow heat accepts custom offset controls with K and a range crossing zero'
 
 test('old Slow heat settings default to disabled controls and invalid capability types are rejected', () => {
   const old = { ...DEFAULT_HEATING, slow: { deviceId: 'heater', zoneId: '' } };
-  assert.equal(validateHeating(old).slow.onoffCapability, '');
+  assert.equal(validateHeating(old).slow.onoffCapability, undefined);
   assert.equal(validateHeating(old).slow.temperatureCapability, '');
-  assert.throws(() => validateHeating({ ...old, slow: { ...old.slow, onoffCapability: 42 } }));
+  assert.equal(validateHeating({ ...old, slow: { ...old.slow, onoffCapability: 42 } }).slow.onoffCapability, undefined);
   assert.throws(() => validateHeating({ ...old, slow: { deviceId: '', zoneId: '', temperatureCapability: 'target_temperature' } }));
 });
 
@@ -130,25 +130,23 @@ test('Slow heat rejects setpoints and offsets without both K and a signed range'
   }
 });
 
-test('Slow heat recognizes HeishaMon power only on its heat pump and only when writable', () => {
-  const { getSlowHeatControls, isSlowHeatingDevice } = require('../lib/heating');
+test('HeishaMon offers space heating instead of whole-pump power', () => {
+  const { getSlowHeatControls, heatingState } = require('../lib/heating');
   const device = {
     driverId: 'homey:app:nl.alexredwood.aquarea-heishamon:heishamon',
-    class: 'heatpump',
-    capabilities: ['heishamon_power', 'heishamon_eco', 'heishamon_defrosting'],
+    capabilities: ['heishamon_operating_mode', 'heishamon_power'],
     capabilitiesObj: {
-      heishamon_power: { type: 'boolean', setable: true, title: 'Heat pump power' },
-      heishamon_eco: { type: 'boolean', setable: true },
-      heishamon_defrosting: { type: 'boolean', setable: false },
+      heishamon_power: { type: 'boolean', setable: true, value: true },
+      heishamon_operating_mode: { type: 'enum', setable: false, value: 'heat_dhw' },
     },
   };
-  assert.deepEqual(getSlowHeatControls(device).onoff.map(option => option.id), ['heishamon_power']);
-  assert.equal(isSlowHeatingDevice(device), true);
-  assert.equal(isHeatingSwitch(device), false);
-  assert.equal(isSlowHeatingDevice({ ...device, driverId: 'homey:app:other:heater' }), false);
-  for (const metadata of [{ type: 'boolean', setable: false }, { type: 'boolean' }, { type: 'string', setable: true }]) {
-    assert.equal(isSlowHeatingDevice({ ...device, capabilitiesObj: { heishamon_power: metadata } }), false);
-  }
+  assert.deepEqual(getSlowHeatControls(device).onoff.map(x => x.id), ['heishamon_space_heating']);
+  assert.equal(heatingState(device, 'heishamon_space_heating'), true);
+  device.capabilitiesObj.heishamon_operating_mode.value = 'dhw';
+  assert.equal(heatingState(device, 'heishamon_space_heating'), false);
+  device.capabilitiesObj.heishamon_operating_mode.value = 'cool_dhw';
+  assert.equal(heatingState(device, 'heishamon_space_heating'), null);
+  assert.deepEqual(getSlowHeatControls({ ...device, driverId: 'other' }).onoff, []);
 });
 
 test('HeishaMon signed target temperature is a curve offset even with standard Celsius metadata', () => {
