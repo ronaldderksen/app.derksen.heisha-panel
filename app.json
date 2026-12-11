@@ -86,6 +86,32 @@
           }
         ],
         "id": "slow_heat_on_requested"
+      },
+      {
+        "title": {
+          "en": "The target temperature changed",
+          "nl": "De ingestelde temperatuur is veranderd"
+        },
+        "highlight": true,
+        "tokens": [
+          {
+            "name": "target_temperature",
+            "type": "number",
+            "title": {
+              "en": "Target temperature",
+              "nl": "Ingestelde temperatuur"
+            },
+            "example": 20
+          }
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=virtual-thermostat"
+          }
+        ],
+        "id": "target_temperature_changed"
       }
     ]
   },
