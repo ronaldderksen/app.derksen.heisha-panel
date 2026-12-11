@@ -1212,3 +1212,34 @@ test('saving a manual correction offset shifts all targets, clips at limits and 
   assert.ok(Object.values(device.slowCorrections).every(value => value === -5));
   await device.onUninit();
 });
+
+test('Slow heat controls HeishaMon power directly and retries failed writes', async () => {
+  const { device, sensor, heater, writes } = fixture();
+  const source = sensor('Room', 19);
+  const output = heater('heishamon');
+  output.driverId = 'homey:app:nl.alexredwood.aquarea-heishamon:heishamon';
+  output.class = 'heatpump';
+  output.capabilities = ['heishamon_power'];
+  output.capabilitiesObj = { heishamon_power: { type: 'boolean', setable: true, value: false } };
+  await device.onInit();
+  device.values.target_temperature = 20;
+  const heating = {
+    quick: { ...heatingHelpers.DEFAULT_HEATING.quick },
+    slow: { ...heatingHelpers.DEFAULT_HEATING.slow, deviceId: 'heishamon', onoffCapability: 'heishamon_power' },
+  };
+  await device.configure('Room', heating);
+  assert.equal(writes.length, 0);
+  await device.refreshTemperature();
+  assert.deepEqual(writes, [{ deviceId: 'heishamon', capabilityId: 'heishamon_power', value: true }]);
+  await device.refreshTemperature();
+  assert.equal(writes.length, 1);
+  source.capabilitiesObj.measure_temperature.value = 21;
+  output.failWrites = true;
+  await device.refreshTemperature();
+  assert.equal(writes.length, 1);
+  assert.ok(device.warning);
+  output.failWrites = false;
+  await device.refreshTemperature();
+  assert.deepEqual(writes.at(-1), { deviceId: 'heishamon', capabilityId: 'heishamon_power', value: false });
+  await device.onUninit();
+});

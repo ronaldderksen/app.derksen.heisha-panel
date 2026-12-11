@@ -129,3 +129,53 @@ test('Slow heat rejects setpoints and offsets without both K and a signed range'
     assert.deepEqual(getSlowHeatControls(device).temperature, []);
   }
 });
+
+test('Slow heat recognizes HeishaMon power only on its heat pump and only when writable', () => {
+  const { getSlowHeatControls, isSlowHeatingDevice } = require('../lib/heating');
+  const device = {
+    driverId: 'homey:app:nl.alexredwood.aquarea-heishamon:heishamon',
+    class: 'heatpump',
+    capabilities: ['heishamon_power', 'heishamon_eco', 'heishamon_defrosting'],
+    capabilitiesObj: {
+      heishamon_power: { type: 'boolean', setable: true, title: 'Heat pump power' },
+      heishamon_eco: { type: 'boolean', setable: true },
+      heishamon_defrosting: { type: 'boolean', setable: false },
+    },
+  };
+  assert.deepEqual(getSlowHeatControls(device).onoff.map(option => option.id), ['heishamon_power']);
+  assert.equal(isSlowHeatingDevice(device), true);
+  assert.equal(isHeatingSwitch(device), false);
+  assert.equal(isSlowHeatingDevice({ ...device, driverId: 'homey:app:other:heater' }), false);
+  for (const metadata of [{ type: 'boolean', setable: false }, { type: 'boolean' }, { type: 'string', setable: true }]) {
+    assert.equal(isSlowHeatingDevice({ ...device, capabilitiesObj: { heishamon_power: metadata } }), false);
+  }
+});
+
+test('HeishaMon signed target temperature is a curve offset even with standard Celsius metadata', () => {
+  const { getSlowHeatControls } = require('../lib/heating');
+  const device = {
+    driverId: 'homey:app:nl.alexredwood.aquarea-heishamon:heishamon',
+    capabilities: ['target_temperature'],
+    capabilitiesObj: { target_temperature: { type: 'number', setable: true, min: -5, max: 5, step: 1 } },
+  };
+  for (const units of [undefined, '', '°C', 'K']) {
+    device.capabilitiesObj.target_temperature.units = units;
+    const controls = getSlowHeatControls(device).temperature;
+    assert.equal(controls.length, 1);
+    assert.equal(controls[0].id, 'target_temperature');
+    assert.equal(controls[0].units, 'K');
+  }
+  for (const metadata of [
+    { min: 20, max: 55, units: '°C' },
+    { min: 0, max: 5 },
+    { min: -5, max: 0 },
+    { min: undefined },
+    { setable: false },
+    { units: '°F' },
+  ]) {
+    const control = { type: 'number', setable: true, min: -5, max: 5, units: '°C', ...metadata };
+    assert.deepEqual(getSlowHeatControls({ ...device, capabilitiesObj: { target_temperature: control } }).temperature, []);
+  }
+  device.capabilitiesObj.target_temperature.units = '°C';
+  assert.deepEqual(getSlowHeatControls({ ...device, driverId: 'homey:app:other:heater' }).temperature, []);
+});
