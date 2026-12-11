@@ -834,16 +834,16 @@ async function learningFixture(temperature = 19) {
   };
 }
 
-test('new and existing thermostats initialize all corrections at zero and log every target in order', async () => {
+test('new and existing thermostats initialize all corrections at zero and log targets from 16 through 23 in order', async () => {
   const { device, logs } = fixture();
   await device.onInit();
   const table = device.store.slow_heat_corrections;
   assert.equal(Object.keys(table).length, 61);
   assert.ok(Object.values(table).every(value => value === 0));
   const startup = logs.filter(line => line.includes('Slow heat correction:'));
-  assert.equal(startup.length, 61);
+  assert.equal(startup.length, 15);
   for (let index = 0; index < startup.length; index++) {
-    assert.ok(startup[index].endsWith(`target ${5 + index / 2} °C, 0 K; startup`));
+    assert.ok(startup[index].endsWith(`target ${(16 + index / 2).toFixed(1).padStart(4)} °C,  0 K; startup`));
   }
   await device.onUninit();
 });
@@ -870,7 +870,7 @@ test('an actual night-time upper-limit switch-off learns once, propagates, logs 
   await device.onInit();
   assert.equal(device.slowCorrections[20], -1);
   assert.equal(output.capabilitiesObj.target_temperature.value, -1);
-  assert.ok(logs.some(line => line.endsWith('target 20 °C, -1 K; startup')));
+  assert.ok(logs.some(line => line.endsWith('target 20.0 °C, -1 K; startup')));
   // Changing target applies that target's saved correction.
   device.values.target_temperature = 21;
   await device.listeners.target_temperature(21);
@@ -1189,5 +1189,26 @@ test('changing target during an output lookup cancels control and learning for t
   await Promise.all([refresh, targetChange]);
   assert.equal(device.slowCorrections[20], 0);
   assert.equal(writes.length, count);
+  await device.onUninit();
+});
+
+
+test('saving a manual correction offset shifts all targets, clips at limits and persists across restart', async () => {
+  const { device } = fixture();
+  await device.onInit();
+  device.slowCorrections = Object.fromEntries(Object.keys(device.slowCorrections).map(target => [target, Number(target) < 18 ? -5 : Number(target) > 21 ? 5 : 0]));
+  await device.configure('', device.heating, 2);
+  assert.equal(device.slowCorrections[5], -3);
+  assert.equal(device.slowCorrections[18], 2);
+  assert.equal(device.slowCorrections[21], 2);
+  assert.equal(device.slowCorrections[35], 5);
+  assert.deepEqual(device.store.slow_heat_corrections, device.slowCorrections);
+  await assert.rejects(device.configure('', device.heating, 0.5), /Invalid Slow heat/);
+  await device.onUninit();
+  await device.onInit();
+  assert.equal(device.slowCorrections[5], -3);
+  assert.equal(device.slowCorrections[20], 2);
+  await device.configure('', device.heating, -10);
+  assert.ok(Object.values(device.slowCorrections).every(value => value === -5));
   await device.onUninit();
 });

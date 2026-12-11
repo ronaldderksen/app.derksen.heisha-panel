@@ -1,6 +1,7 @@
 'use strict';
 
 const { isTemperatureSensor, getTemperatureMeasurements } = require('./lib/temperature');
+const { initialCorrections } = require('./lib/slow-learning');
 const { DEFAULT_HEATING, isHeatingSwitch, isSlowHeatingDevice, getSlowHeatControls } = require('./lib/heating');
 
 async function validateOutdoorSensor(homey, body) {
@@ -31,6 +32,7 @@ module.exports = {
       id: device.getData().id,
       name: device.getName(),
       sensorId: device.getStoreValue('thermostat_configuration')?.sensorId ?? device.getStoreValue('temperature_sensor_id') ?? '',
+      slowCorrections: device.getStoreValue('slow_heat_corrections') || initialCorrections(),
       heating: device.getStoreValue('thermostat_configuration')?.heating || DEFAULT_HEATING,
     }));
     const api = await homey.app.getDevicesApi();
@@ -76,9 +78,9 @@ module.exports = {
       .find(thermostat => thermostat.getData().id === body.thermostatId);
     if (!device) throw new Error('This thermostat no longer exists. Reload the settings.');
     const outdoor = body.outdoorSensor === undefined ? null : await validateOutdoorSensor(homey, body.outdoorSensor);
-    await device.configure(body.sensorId, body.heating);
+    await device.configure(body.sensorId, body.heating, body.slowCorrectionOffset);
     if (outdoor) storeOutdoorSensor(homey, outdoor);
-    return { success: true };
+    return { success: true, slowCorrections: device.getStoreValue('slow_heat_corrections') || initialCorrections() };
   },
 
   async setTemperatureSensor({ homey, body }) {

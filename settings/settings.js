@@ -14,11 +14,26 @@ function onHomeyReady(Homey) {
   const slowTemperature = get('slow-temperature');
   const slowLower = get('slow-lower');
   const slowUpper = get('slow-upper');
+  const correctionMinus = get('slow-correction-minus');
+  const correctionPlus = get('slow-correction-plus');
+  let correctionOffset = 0;
+  const clampCorrection = value => Math.max(-5, Math.min(5, value));
+
+  function showCorrections() {
+    const corrections = selectedThermostat()?.slowCorrections || {};
+    get('slow-corrections').replaceChildren(...(selectedThermostat() ? Array.from({ length: 12 }, (_, index) => {
+      const target = 17 + index / 2;
+      const value = clampCorrection((corrections[target] ?? 0) + correctionOffset);
+      const item = document.createElement('span');
+      item.textContent = `${target.toFixed(1)} °C\n${String(value).padStart(2)} K`;
+      return item;
+    }) : []));
+  }
   const sensor = { zone: get('zone'), device: get('sensor') };
   const quick = { zone: get('quick-zone'), device: get('quick-device') };
   const slow = { zone: get('slow-zone'), device: get('slow-device') };
   const pickers = [sensor, quick, slow];
-  const controls = [thermostat, ...pickers.flatMap(picker => [picker.zone, picker.device]), onOffset, offOffset, slowOnoff, slowTemperature, slowLower, slowUpper, save, reload];
+  const controls = [thermostat, ...pickers.flatMap(picker => [picker.zone, picker.device]), onOffset, offOffset, slowOnoff, slowTemperature, slowLower, slowUpper, correctionMinus, correctionPlus, save, reload];
   let configuration;
   let busy = false;
 
@@ -124,6 +139,8 @@ function onHomeyReady(Homey) {
 
   function showSelectedThermostat() {
     const selected = selectedThermostat();
+    correctionOffset = 0;
+    showCorrections();
     const heating = selected?.heating || {
       quick: { deviceId: '', onOffset: -1, offOffset: -0.2 }, slow: { deviceId: '' },
     };
@@ -179,6 +196,13 @@ function onHomeyReady(Homey) {
     updateSave();
     status.textContent = validOffsets() ? 'Press Save to apply these settings.' : 'Enter offsets between −20 and 20 °C. Each lower/on offset must be lower than its upper/off offset.';
   });
+  for (const [button, delta] of [[correctionMinus, -1], [correctionPlus, 1]]) {
+    button.addEventListener('click', () => {
+      correctionOffset += delta;
+      showCorrections();
+      status.textContent = 'Press Save to apply these settings.';
+    });
+  }
   reload.addEventListener('click', load);
   get('configuration').addEventListener('submit', async event => {
     event.preventDefault();
@@ -188,6 +212,7 @@ function onHomeyReady(Homey) {
     const outdoorSensor = { deviceId: source?.deviceId || '', capabilityId: source?.capabilityId || '', zoneId: outdoor.zone.value };
     const body = selected ? {
       thermostatId: selected.id,
+      slowCorrectionOffset: correctionOffset,
       sensorId: sensor.device.value,
       outdoorSensor,
       heating: {
@@ -198,11 +223,15 @@ function onHomeyReady(Homey) {
     setBusy(true);
     status.textContent = 'Saving…';
     try {
-      await api('PUT', selected ? '/configuration' : '/outdoor-temperature-sensor', body);
+      const result = await api('PUT', selected ? '/configuration' : '/outdoor-temperature-sensor', body);
       configuration.outdoorSensor = outdoorSensor;
       if (selected) {
         selected.sensorId = body.sensorId;
         selected.heating = body.heating;
+        selected.slowCorrections = result.slowCorrections || Object.fromEntries(
+          Object.entries(selected.slowCorrections || {}).map(([target, value]) => [target, clampCorrection(value + correctionOffset)]));
+        correctionOffset = 0;
+        showCorrections();
       }
       outdoorStatus.textContent = '';
       status.textContent = 'Settings saved.';

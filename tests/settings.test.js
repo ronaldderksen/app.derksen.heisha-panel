@@ -9,13 +9,15 @@ async function settingsPage(heating, options = {}) {
   class Element {
     constructor() { this.options = []; this.handlers = {}; this.disabled = false; this.selected = ''; }
     replaceChildren(...options) { this.options = options; this.selected = options[0]?.value || ''; }
+    get textContent() { return this.content ?? this.options.map(item => item.textContent || '').join('\n'); }
+    set textContent(value) { this.content = value; }
     add(option) { this.options.push(option); if (this.options.length === 1) this.selected = option.value; }
     get value() { return this.selected; }
     set value(value) { this.selected = !this.options.length || this.options.some(option => option.value === value) ? value : ''; }
     addEventListener(event, handler) { this.handlers[event] = handler; }
     async emit(event) { await this.handlers[event]({ preventDefault() {} }); }
   }
-  const elements = Object.fromEntries(['thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration', 'quick-zone', 'quick-device', 'slow-zone', 'slow-device', 'quick-on', 'quick-off', 'slow-onoff', 'slow-temperature', 'slow-lower', 'slow-upper', 'outdoor-zone', 'outdoor-sensor', 'outdoor-status'].map(id => [id, new Element()]));
+  const elements = Object.fromEntries(['thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration', 'quick-zone', 'quick-device', 'slow-zone', 'slow-device', 'quick-on', 'quick-off', 'slow-onoff', 'slow-temperature', 'slow-lower', 'slow-upper', 'outdoor-zone', 'outdoor-sensor', 'outdoor-status', 'slow-corrections', 'slow-correction-minus', 'slow-correction-plus'].map(id => [id, new Element()]));
   const writes = [];
   const configuration = {
     outdoorSensor: options.outdoorSensor || { deviceId: '', capabilityId: '', zoneId: '' },
@@ -23,7 +25,7 @@ async function settingsPage(heating, options = {}) {
       { id: 'outside/measure_temperature', deviceId: 'outside', capabilityId: 'measure_temperature', name: 'Outside sensor', zoneId: 'room' },
       { id: 'heatpump/measure_temperature.outdoor', deviceId: 'heatpump', capabilityId: 'measure_temperature.outdoor', name: 'Heat pump — Outdoor temperature', zoneId: 'child' },
     ],
-    thermostats: [{ id: 'thermostat', name: 'Thermostat', sensorId: 'living', heating }],
+    thermostats: [{ id: 'thermostat', name: 'Thermostat', sensorId: 'living', heating, slowCorrections: options.slowCorrections || {} }],
     zones: [{ id: 'room', name: 'Room' }, { id: 'child', name: 'Child zone' }, { id: 'empty', name: 'Empty zone' }],
     slowDevices: [{ id: 'slow-output', name: 'Slow heater', zoneId: 'child', controls: {
       onoff: [{ id: 'onoff', title: 'Power' }, { id: 'onoff.zone', title: 'Heating zone' }, { id: 'onoff.tank', title: 'Tank' }],
@@ -49,7 +51,7 @@ async function settingsPage(heating, options = {}) {
     configuration.slowDevices = [];
   }
   const context = {
-    document: { getElementById: id => elements[id] },
+    document: { getElementById: id => elements[id], createElement: () => new Element() },
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../settings/settings.js'), 'utf8'), context);
@@ -249,4 +251,30 @@ test('one Save submits both the global sensor and selected thermostat in a singl
   assert.equal(writes[0].outdoorSensor.capabilityId, 'measure_temperature');
   assert.equal(writes[0].heating.quick.deviceId, 'quick-output');
   assert.equal(elements.status.textContent, 'Settings saved.');
+});
+
+
+test('correction preview clips without losing values when clicks are reversed before Save', async () => {
+  const { elements, writes } = await settingsPage(undefined, { slowCorrections: { 18: -5, 19: 4, 20: 5, 21: 0, 5: -5, 35: 5 } });
+  const original = elements['slow-corrections'].textContent;
+  assert.equal(elements['slow-corrections'].options.length, 12);
+  assert.match(original, /17.0 °C/);
+  assert.match(original, /22.0 °C/);
+  assert.match(original, /18.0 °C\n-5 K/);
+  assert.match(original, /21.0 °C\n 0 K/);
+  assert.match(original, /22.5 °C/);
+  assert.doesNotMatch(original, /35.0|16.5|23.0/);
+  await elements['slow-correction-plus'].emit('click');
+  await elements['slow-correction-plus'].emit('click');
+  assert.match(elements['slow-corrections'].textContent, /19.0 °C\n 5 K/);
+  assert.equal(writes.length, 0);
+  await elements['slow-correction-minus'].emit('click');
+  await elements['slow-correction-minus'].emit('click');
+  assert.equal(elements['slow-corrections'].textContent, original);
+  await elements.configuration.emit('submit');
+  assert.equal(writes[0].slowCorrectionOffset, 0);
+  await elements['slow-correction-minus'].emit('click');
+  await elements.configuration.emit('submit');
+  assert.equal(writes[1].slowCorrectionOffset, -1);
+  assert.match(elements['slow-corrections'].textContent, /19.0 °C\n 3 K/);
 });

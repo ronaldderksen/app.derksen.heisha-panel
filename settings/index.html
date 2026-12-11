@@ -136,6 +136,15 @@
           <p>Learning runs from one hour after sunset until one hour before sunrise, using Homey's location. Switching off above the range lowers the correction by 1 K. Two hours on below the range without a temperature rise raises it by 1 K. A stable temperature within the range needs no adjustment.</p>
           <p>Learning also requires Quick heat to have been continuously off for at least one hour, or no Quick heat device selected. Any Quick heat activity restarts that hour and the two-hour measurement. After startup, Quick heat must first be observed off for a full hour.</p>
         </details>
+        <section class="offset-group" aria-labelledby="slow-corrections-title">
+          <h2 id="slow-corrections-title">Learned corrections · 17–22.5 °C</h2>
+          <div id="slow-corrections" aria-live="polite"></div>
+          <div class="correction-actions">
+            <button type="button" id="slow-correction-minus" aria-label="Lower all corrections by 1 K" disabled>−</button>
+            <button type="button" id="slow-correction-plus" aria-label="Raise all corrections by 1 K" disabled>+</button>
+          </div>
+          <p class="field-help">+ raises all corrections by 1 K; − lowers them by 1 K, including targets outside this view.</p>
+        </section>
       </fieldset>
 
       <div class="settings-actions">

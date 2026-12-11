@@ -134,3 +134,21 @@ test('invalid outdoor settings do not save thermostat settings', async () => {
   } }), /Invalid outdoor/);
   assert.deepEqual(writes, []);
 });
+
+test('configuration exposes corrections and forwards the whole-range shift on Save', async () => {
+  const { homey } = fixture();
+  const corrections = { 5: -5, 18: -2, 21: 1, 35: 5 };
+  const device = homey.drivers.getDriver().getDevices()[0];
+  const getStoreValue = device.getStoreValue;
+  device.getStoreValue = key => key === 'slow_heat_corrections' ? corrections : getStoreValue(key);
+  let received;
+  device.configure = async (...args) => { received = args; };
+  homey.drivers.getDriver = () => ({ getDevices: () => [device] });
+  const configuration = await api.getConfiguration({ homey });
+  assert.deepEqual(configuration.thermostats[0].slowCorrections, corrections);
+  const result = await api.setConfiguration({ homey, body: {
+    thermostatId: 'thermostat-0', sensorId: '', heating: configuration.thermostats[0].heating, slowCorrectionOffset: -2,
+  } });
+  assert.equal(received[2], -2);
+  assert.deepEqual(result.slowCorrections, corrections);
+});

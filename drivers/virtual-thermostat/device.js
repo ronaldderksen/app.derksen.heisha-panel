@@ -27,7 +27,8 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
     this.slowLearningSession = null;
     this.quickHeatObservation = null;
     for (const [target, correction] of Object.entries(this.slowCorrections).sort((a, b) => Number(a[0]) - Number(b[0]))) {
-      this.logAction(`Slow heat correction: target ${target} °C, ${correction} K; startup`);
+      if (Number(target) < 16 || Number(target) > 23) continue;
+      this.logAction(`Slow heat correction: target ${Number(target).toFixed(1).padStart(4)} °C, ${String(correction).padStart(2)} K; startup`);
     }
     if (!this.hasCapability('onoff')) {
       await this.addCapability('onoff');
@@ -133,7 +134,8 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
     return this.configure(id, this.heating);
   }
 
-  async configure(sensorId, heating) {
+  async configure(sensorId, heating, slowCorrectionOffset = 0) {
+    if (!Number.isSafeInteger(slowCorrectionOffset)) throw new Error('Invalid Slow heat correction offset.');
     if (typeof sensorId !== 'string') throw new Error('Invalid sensor selection.');
     const validated = validateHeating(heating);
     const names = { sensor: 'none', quick: 'none', slow: 'none' };
@@ -164,6 +166,13 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
     await this.enqueue(async () => {
       if (this.stopped) throw new Error('The thermostat is stopping. Try again after restarting the app.');
       await this.setStoreValue('thermostat_configuration', { sensorId, heating: validated });
+      if (slowCorrectionOffset !== 0) {
+        const corrections = Object.fromEntries(Object.entries(this.slowCorrections).map(([target, value]) =>
+          [target, Math.max(-5, Math.min(5, value + slowCorrectionOffset))]));
+        await this.setStoreValue('slow_heat_corrections', corrections);
+        this.slowCorrections = corrections;
+        this.logAction(`Slow heat corrections shifted by ${slowCorrectionOffset} K; limited to -5 through +5 K`);
+      }
       if (this.sensorId !== sensorId) {
         this.generation++;
         this.awaitingSensorRefresh = true;
