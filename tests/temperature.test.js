@@ -310,6 +310,7 @@ test('MQTT retains the latest target and live room reading across reconnects', a
   const client = Object.assign(new EventEmitter(), {
     connected: false,
     subscribe() {},
+    unsubscribe() {},
     publish(topic, payload, options) {
       assert.equal(options.retain, true);
       messages.push([topic, payload]);
@@ -326,9 +327,10 @@ test('MQTT retains the latest target and live room reading across reconnects', a
   assert.equal(messages.length, 0);
   client.connected = true;
   client.emit('connect');
-  const target = 'sensors/Panel 1/target_temperature';
-  const room = 'sensors/Panel 1/temperature';
-  assert.deepEqual(messages.splice(0), [[target, '22.5'], [room, '20']]);
+  const target = 'sensors/panel_1/target_temperature';
+  const room = 'sensors/panel_1/temperature';
+  assert.deepEqual(messages.splice(0), [[room, '20']]);
+  client.emit('message', target, Buffer.from('22.5'), { retain: true });
   await device.refreshTemperature();
   await device.listeners.target_temperature(21.5);
   source.subscriptions[0].listener(77);
@@ -345,7 +347,7 @@ test('MQTT retains the latest target and live room reading across reconnects', a
   await device.work;
   assert.deepEqual(messages.splice(0), [[room, '']]);
   device.onRenamed('Kitchen');
-  assert.ok(messages.some(([topic, value]) => topic === 'sensors/Kitchen/target_temperature' && value === '20'));
+  assert.ok(messages.some(([topic, value]) => topic === 'sensors/kitchen/target_temperature' && value === '20'));
   await device.onDeleted();
   messages.length = 0;
   client.emit('connect');
@@ -400,4 +402,58 @@ test('HeishaMon readings are read-only, scoped to the prefix and cleared on loss
   assert.equal(device.values.measure_water_flow, null);
   await device.onUninit();
   assert.equal(model.devices.size, 0);
+});
+
+test('only the full target_temperature topic updates Homey, without echo or stale replay', async () => {
+  const { EventEmitter } = require('node:events');
+  const { device, logs } = fixture();
+  const sent = [];
+  const subscriptions = new Set();
+  const client = Object.assign(new EventEmitter(), {
+    connected: true,
+    subscribe(topics, options, done) {
+      for (const topic of [topics].flat()) subscriptions.add(topic);
+      done(null, []);
+    },
+    unsubscribe(topic) { subscriptions.delete(topic); },
+    publish(topic, payload) { sent.push([topic, payload]); },
+    end() {},
+  });
+  const publisher = device.homey.app.mqtt;
+  publisher.connect = () => client;
+  device.getName = () => 'Aquarea Panel';
+  publisher.configure({ url: 'mqtt://localhost' });
+  client.emit('connect');
+  await device.onInit();
+  const target = 'sensors/aquarea_panel/target_temperature';
+  assert.deepEqual([...subscriptions].filter(topic => topic.startsWith('sensors/')), [target]);
+  const receive = (topic, value, retain = false) => client.emit('message', topic, Buffer.from(value), { retain });
+  sent.length = 0;
+  receive(target, '21.3', true);
+  await device.work;
+  assert.equal(device.values.target_temperature, 21.3);
+  assert.ok(logs.some(line => line.includes(target + ' = 21.3')));
+  receive(target, '22.5');
+  await device.work;
+  receive(target, '20', true);
+  receive('sensors/other/target_temperature', '20');
+  receive('sensors/aquarea_panel/target_temp', '20');
+  for (const value of ['', 'NaN', '21.55', '0x10', '36', '4.9', '22 °C']) receive(target, value);
+  await device.work;
+  assert.equal(device.values.target_temperature, 22.5);
+  assert.deepEqual(sent, []);
+  await device.listeners.target_temperature(19);
+  receive(target, '19');
+  await device.work;
+  assert.deepEqual(sent, [[target, '19']]);
+  device.onRenamed('Kitchen');
+  const next = 'sensors/kitchen/target_temperature';
+  assert.ok(!subscriptions.has(target) && subscriptions.has(next));
+  receive(target, '25');
+  receive(next, '18');
+  await device.work;
+  assert.equal(device.values.target_temperature, 18);
+  await device.onDeleted();
+  assert.ok(!subscriptions.has(next));
+  publisher.close();
 });

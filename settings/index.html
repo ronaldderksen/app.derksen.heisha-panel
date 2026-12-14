@@ -16,7 +16,8 @@
     <form id="configuration" class="homey-form settings-form">
       <fieldset class="homey-form-fieldset settings-section" id="mqtt-fields" disabled>
         <legend class="homey-form-legend">MQTT broker</legend>
-        <p class="section-description">This broker is shared by all panels in the app. Each panel publishes its target and room temperatures under its Homey device name.</p>
+        <p class="section-description">All panels share this broker. MQTT topics use the Homey device name in lowercase, with spaces replaced by underscores. For example, Aquarea Panel publishes under <code>sensors/aquarea_panel/</code>.</p>
+        <p class="section-description"><strong>If you rename the device in Homey,</strong> select the new topics on the panel itself under Settings → Room temperature sensor and Settings → Room target topic.</p>
         <div class="field-pair device-pair">
           <div class="homey-form-group">
             <label class="homey-form-label" for="mqtt-protocol">Protocol</label>

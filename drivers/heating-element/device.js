@@ -39,7 +39,7 @@ module.exports = class HeatingElementDevice extends Homey.Device {
       await this.setCapabilityValue('target_temperature', 20);
       this.logAction('Initialized target temperature: 20 °C');
     }
-    this.homey.app.mqtt.update(this, 'target_temperature', this.getCapabilityValue('target_temperature'));
+    this.homey.app.mqtt.register(this, this.getCapabilityValue('target_temperature'));
     this.homey.app.mqtt.heishamon.attach(this);
     this.logAction(`Started; target ${this.getCapabilityValue('target_temperature')} °C`);
     await this.refreshTemperature();

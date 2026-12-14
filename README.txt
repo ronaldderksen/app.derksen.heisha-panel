@@ -36,14 +36,22 @@ Press Save all settings. Refresh devices updates the connection status.
 The broker address is required. Enter the password again when
 changing the protocol, broker address or username.
 
-Give each panel a unique Homey device name. The app replaces /, + and # in
-names with underscores. A panel named Living room publishes these retained
-values as numbers in °C without a unit suffix:
+The app converts Homey device names to lowercase MQTT topic segments.
+It strips accents, replaces spaces and special characters with underscores,
+and keeps digits, dots and hyphens. The longest topic is limited to 127 bytes.
+Choose names that remain unique after conversion. Aquarea Panel publishes
+retained values in °C without a unit suffix on these topics:
 
-  sensors/Living room/target_temperature    21.5
-  sensors/Living room/temperature           20.2
+  sensors/aquarea_panel/target_temperature    21.5
+  sensors/aquarea_panel/temperature           20.2
 
-The app publishes changes and sends the latest values again on connection.
+Homey also listens on the full target_temperature topic for each panel.
+A valid incoming target (5–35 °C, up to one decimal place) updates Homey
+without being published back. On connection the app restores the retained
+target, unless the user changed it in Homey while disconnected. If no valid
+target arrives within two seconds of subscription, Homey publishes its own.
+The broker account needs read and write access to the target topic.
+Room measurements are published again on connection.
 If the room sensor is removed or unavailable, the app clears its retained
 reading.
 
