@@ -1,0 +1,14 @@
+{
+  "type": "number",
+  "title": {
+    "en": "Supply − return (ΔT)",
+    "nl": "Aanvoer − retour (ΔT)"
+  },
+  "units": {
+    "en": "K"
+  },
+  "decimals": 2,
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor"
+}

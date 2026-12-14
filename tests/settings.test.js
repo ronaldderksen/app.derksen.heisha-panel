@@ -17,14 +17,10 @@ async function settingsPage(unused, options = {}) {
     addEventListener(event, handler) { this.handlers[event] = handler; }
     async emit(event) { await this.handlers[event]({ preventDefault() {} }); }
   }
-  const elements = Object.fromEntries(['thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration', 'outdoor-zone', 'outdoor-sensor', 'outdoor-status'].map(id => [id, new Element()]));
+  const elements = Object.fromEntries(['mqtt-prefix', 'mqtt-protocol', 'mqtt-url', 'mqtt-user', 'mqtt-password', 'mqtt-clear', 'mqtt-clear-label', 'mqtt-fields', 'mqtt-status', 'thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration'].map(id => [id, new Element()]));
   const writes = [];
   const configuration = {
-    outdoorSensor: options.outdoorSensor || { deviceId: '', capabilityId: '', zoneId: '' },
-    outdoorSensors: [
-      { id: 'outside/measure_temperature', deviceId: 'outside', capabilityId: 'measure_temperature', name: 'Outside sensor', zoneId: 'room' },
-      { id: 'heatpump/measure_temperature.outdoor', deviceId: 'heatpump', capabilityId: 'measure_temperature.outdoor', name: 'Heat pump — Outdoor temperature', zoneId: 'child' },
-    ],
+    mqtt: options.mqtt || { url: 'mqtt://broker.local' },
     thermostats: [{ id: 'thermostat', name: 'Thermostat', sensorId: 'living' }],
     zones: [{ id: 'room', name: 'Room' }, { id: 'child', name: 'Child zone' }, { id: 'empty', name: 'Empty zone' }],
     sensors: [
@@ -95,53 +91,42 @@ test('all zones, no zone and empty zones are handled without changing saved sele
 
 test('an empty installation prompts adding a thermostat instead of changing zones', async () => {
   const { elements } = await settingsPage(undefined, { empty: true });
-  assert.match(elements.status.textContent, /Add a virtual thermostat/);
+  assert.match(elements.status.textContent, /Add a heat pump heating element/);
   assert.equal(elements.save.disabled, false);
   assert.equal(elements.thermostat.disabled, true);
   assert.equal(elements.reload.disabled, false);
 });
 
-test('the outdoor sensor can be filtered and saved globally without a paired thermostat', async () => {
-  const { elements, writes } = await settingsPage(undefined, { empty: true });
-  assert.equal(elements.save.disabled, false);
-  elements['outdoor-zone'].value = 'child';
-  await elements['outdoor-zone'].emit('change');
-  assert.ok(elements['outdoor-sensor'].options.some(option => option.value === 'heatpump/measure_temperature.outdoor'));
-  assert.ok(!elements['outdoor-sensor'].options.some(option => option.value === 'outside/measure_temperature'));
-  elements['outdoor-sensor'].value = 'heatpump/measure_temperature.outdoor';
-  await elements['outdoor-sensor'].emit('change');
-  await elements.configuration.emit('submit');
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].deviceId, 'heatpump');
-  assert.equal(writes[0].capabilityId, 'measure_temperature.outdoor');
-  assert.equal(writes[0].zoneId, 'child');
-  assert.equal(writes[0].thermostatId, undefined);
-  assert.equal(elements.status.textContent, 'Settings saved.');
+
+test('MQTT settings can be saved with or without a paired panel', async () => {
+  for (const empty of [true, false]) {
+    const { elements, writes } = await settingsPage(undefined, { empty });
+    assert.equal(elements['mqtt-fields'].disabled, false);
+    assert.equal(elements['mqtt-protocol'].value, 'mqtt://');
+    elements['mqtt-url'].value = 'broker.local:1883';
+    elements['mqtt-user'].value = 'panel';
+    elements['mqtt-password'].value = 'secret';
+    await elements.configuration.emit('submit');
+    assert.deepEqual({ ...writes[0].mqtt }, { prefix: 'panasonic_heat_pump', url: 'mqtt://broker.local:1883', username: 'panel', password: 'secret' });
+    assert.equal(elements['mqtt-password'].value, '');
+  }
 });
 
-test('the saved outdoor selection is restored separately and can be cleared', async () => {
-  const { elements, writes } = await settingsPage(undefined, {
-    outdoorSensor: { deviceId: 'outside', capabilityId: 'measure_temperature', zoneId: 'room' },
-  });
-  assert.equal(elements['outdoor-sensor'].value, 'outside/measure_temperature');
-  assert.equal(elements['outdoor-zone'].value, 'room');
-  elements['outdoor-sensor'].value = '';
-  await elements['outdoor-sensor'].emit('change');
+test('the broker dropdown restores TLS, switches protocol and rejects an empty address', async () => {
+  const mqtt = { url: 'mqtts://broker.local:8883' };
+  const { elements, writes } = await settingsPage(undefined, { mqtt });
+  assert.equal(elements['mqtt-protocol'].value, 'mqtts://');
+  assert.equal(elements['mqtt-url'].value, 'broker.local:8883');
   await elements.configuration.emit('submit');
-  assert.equal(writes[0].outdoorSensor.deviceId, '');
-  assert.equal(writes[0].outdoorSensor.capabilityId, '');
-  assert.equal(elements.sensor.value, 'living');
-});
-
-test('one Save submits both the global sensor and selected thermostat in a single request', async () => {
-  const { elements, writes } = await settingsPage();
-  elements['outdoor-sensor'].value = 'outside/measure_temperature';
-  await elements['outdoor-sensor'].emit('change');
+  assert.equal(writes[0].mqtt.url, mqtt.url);
+  await elements.reload.emit('click');
+  elements['mqtt-protocol'].value = 'mqtt://';
+  elements['mqtt-url'].value = 'broker.local';
   await elements.configuration.emit('submit');
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].thermostatId, 'thermostat');
-  assert.equal(writes[0].outdoorSensor.deviceId, 'outside');
-  assert.equal(writes[0].outdoorSensor.capabilityId, 'measure_temperature');
-  assert.equal('heating' in writes[0], false);
-  assert.equal(elements.status.textContent, 'Settings saved.');
+  assert.equal(writes[1].mqtt.url, 'mqtt://broker.local');
+  elements['mqtt-protocol'].value = 'mqtts://';
+  elements['mqtt-url'].value = '';
+  await elements.configuration.emit('submit');
+  assert.equal(writes.length, 2);
+  assert.match(elements.status.textContent, /MQTT broker address/);
 });

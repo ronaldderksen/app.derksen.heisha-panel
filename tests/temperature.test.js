@@ -5,7 +5,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const helpers = require('../lib/temperature');
-const readingsHelpers = require('../lib/sensor-readings');
 
 function fixture() {
   let now = Date.now();
@@ -16,12 +15,13 @@ function fixture() {
   const errors = [];
   class Device {
     constructor() {
+      this.driver = { manifest: require('../drivers/heating-element/driver.compose.json') };
       this.values = { target_temperature: 22.5 };
       this.capabilities = new Set(['target_temperature']);
       this.store = {};
       this.homey = {
         settings: { get: () => null },
-        app: { getDevicesApi: async () => (this.devicesApi ||= { getDevice: async ({ id }) => {
+        app: { mqtt: new (require('../lib/mqtt').TemperaturePublisher)(), getDevicesApi: async () => (this.devicesApi ||= { getDevice: async ({ id }) => {
           if (!sensors.has(id)) throw new Error('Missing sensor');
           return sensors.get(id);
         }, setCapabilityValue: async ({ deviceId, capabilityId = 'onoff', value }) => {
@@ -61,9 +61,9 @@ function fixture() {
       stderr: { write: line => errors.push(line.replace(/\n$/, '')) },
     },
     module: { exports: {} },
-    require: id => id === 'homey' ? { Device } : id.endsWith('/sensor-readings') ? readingsHelpers : helpers,
+    require: id => id === 'homey' ? { Device } : helpers,
   };
-  vm.runInNewContext(fs.readFileSync(require.resolve('../drivers/virtual-thermostat/device'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(require.resolve('../drivers/heating-element/device'), 'utf8'), context);
   function sensor(id, value, units = '°C') {
     const result = {
       id, name: id, available: true, capabilities: ['measure_temperature'],
@@ -105,7 +105,7 @@ test('validates readings without converting missing values to zero', () => {
   }
   assert.equal(helpers.temperatureInCelsius(0), 0);
   assert.equal(helpers.temperatureInCelsius(68, '°F'), 20);
-  assert.equal(helpers.isTemperatureSensor({ driverId: 'homey:app:app.derksen.virtualthermostat:virtual-thermostat', capabilities: ['measure_temperature'] }), false);
+  assert.equal(helpers.isTemperatureSensor({ driverId: 'homey:app:app.derksen.aquarea-panel:heating-element', capabilities: ['measure_temperature'] }), false);
 });
 
 test('migrates existing thermostats and preserves target temperature', async () => {
@@ -269,36 +269,15 @@ test('replacing the API connection rebuilds the subscription once and ignores th
   await device.onUninit();
 });
 
-test('shows only outdoor temperature alongside the existing room temperature', async () => {
-  const { device, sensor, sensors } = fixture();
-  const room = sensor('room', 20);
-  room.capabilities.push('measure_humidity');
-  room.capabilitiesObj.measure_humidity = { type: 'number', value: 45 };
-  sensor('outside', 41, '°F');
-  device.homey.settings.get = () => ({ deviceId: 'outside', capabilityId: 'measure_temperature' });
-  await device.onInit();
-  await device.configure('room');
-  await device.refreshTemperature();
-  assert.equal(device.getCapabilityValue('measure_temperature'), 20);
-  assert.equal(device.getCapabilityValue('measure_temperature.room'), 20);
-  assert.equal(device.getCapabilityOptions('measure_temperature.room').title.en, 'Room temperature');
-  assert.equal(device.getCapabilityValue('measure_temperature.outdoor'), 5);
-  assert.equal(device.hasCapability('measure_humidity'), false);
-  assert.equal(device.getCapabilityOptions('measure_temperature.outdoor').title.en, 'Outdoor temperature');
-  sensors.delete('outside');
-  await device.refreshTemperature();
-  assert.equal(device.getCapabilityValue('measure_temperature.outdoor'), null);
-  device.homey.settings.get = () => null;
-  await device.refreshTemperature();
-  assert.equal(device.hasCapability('measure_temperature.outdoor'), false);
-  await device.onUninit();
-});
-
 test('removes measurement fields from the earlier implementation', async () => {
   const { device } = fixture();
+  device.capabilities.add('measure_temperature.outdoor');
+  device.values['measure_temperature.outdoor'] = 12;
   device.capabilities.add('measure_source.vt_old');
   device.capabilities.add('measure_source_1');
   await device.onInit();
+  assert.ok(device.hasCapability('measure_temperature.outdoor'));
+  assert.equal(device.values['measure_temperature.outdoor'], null);
   assert.equal(device.getCapabilities().some(id => id.startsWith('measure_source')), false);
   await device.onUninit();
 });
@@ -322,4 +301,103 @@ test('removes legacy heating controls and keeps only the target writable without
   await device.refreshTemperature();
   assert.deepEqual(writes, []);
   await device.onUninit();
+});
+
+test('MQTT retains the latest target and live room reading across reconnects', async () => {
+  const { EventEmitter } = require('node:events');
+  const { device, sensor } = fixture();
+  const messages = [];
+  const client = Object.assign(new EventEmitter(), {
+    connected: false,
+    subscribe() {},
+    publish(topic, payload, options) {
+      assert.equal(options.retain, true);
+      messages.push([topic, payload]);
+    },
+    end() {},
+  });
+  const publisher = device.homey.app.mqtt;
+  publisher.connect = () => client;
+  publisher.configure({ url: 'mqtt://localhost' });
+  device.getName = () => 'Panel 1';
+  const source = sensor('Room', 68, '°F');
+  device.store.temperature_sensor_id = 'Room';
+  await device.onInit();
+  assert.equal(messages.length, 0);
+  client.connected = true;
+  client.emit('connect');
+  const target = 'sensors/Panel 1/target_temperature';
+  const room = 'sensors/Panel 1/temperature';
+  assert.deepEqual(messages.splice(0), [[target, '22.5'], [room, '20']]);
+  await device.refreshTemperature();
+  await device.listeners.target_temperature(21.5);
+  source.subscriptions[0].listener(77);
+  await device.work;
+  assert.deepEqual(messages.splice(0), [[target, '21.5'], [room, '25']]);
+  client.connected = false;
+  client.emit('close');
+  await device.listeners.target_temperature(19);
+  await device.listeners.target_temperature(20);
+  client.connected = true;
+  client.emit('connect');
+  assert.deepEqual(messages.splice(0), [[target, '20'], [room, '25']]);
+  source.subscriptions[0].listener(null);
+  await device.work;
+  assert.deepEqual(messages.splice(0), [[room, '']]);
+  device.onRenamed('Kitchen');
+  assert.ok(messages.some(([topic, value]) => topic === 'sensors/Kitchen/target_temperature' && value === '20'));
+  await device.onDeleted();
+  messages.length = 0;
+  client.emit('connect');
+  assert.equal(messages.length, 0);
+});
+
+test('HeishaMon readings are read-only, scoped to the prefix and cleared on loss', async () => {
+  const { device } = fixture();
+  const model = device.homey.app.mqtt.heishamon;
+  model.reset('house/pump');
+  const send = (name, value) => model.receive('house/pump/main/' + name, Buffer.from(value));
+  send('Main_Outlet_Temp', '32.25');
+  send('Main_Inlet_Temp', '28');
+  await device.onInit();
+  send('Outside_Temp', '-3.5');
+  send('DHW_Temp', '45');
+  send('Pump_Flow', '17.20');
+  send('Water_Pressure', '1.66');
+  send('Compressor_Freq', '36');
+  model.receive('other/main/Main_Inlet_Temp', '20');
+  await device.work;
+  const expected = {
+    'measure_temperature.supply': 32.25, 'measure_temperature.return': 28,
+    'measure_temperature.outdoor': -3.5,
+    'measure_temperature.tank': 45, measure_water_delta: 4.25,
+    measure_water_flow: 17.2, measure_water_pressure: 1.66, measure_compressor_frequency: 36,
+  };
+  for (const [id, value] of Object.entries(expected)) {
+    assert.ok(device.hasCapability(id));
+    assert.equal(device.values[id], value);
+    assert.equal(device.listeners[id], undefined);
+  }
+  send('Main_Inlet_Temp', '');
+  send('Water_Pressure', '20');
+  send('Compressor_Freq', '1.5');
+  send('Pump_Flow', '0');
+  await device.work;
+  assert.equal(device.values.measure_water_delta, null);
+  assert.equal(device.values.measure_water_pressure, null);
+  assert.equal(device.values.measure_compressor_frequency, null);
+  assert.equal(device.values.measure_water_flow, 0);
+  model.receive('house/pump/LWT', 'Offline');
+  send('Pump_Flow', '15');
+  await device.work;
+  for (const id of Object.keys(expected)) assert.equal(device.values[id], null);
+  model.receive('house/pump/LWT', 'Online');
+  send('Pump_Flow', '15');
+  await device.work;
+  assert.equal(device.values.measure_water_flow, 15);
+  model.expire(Date.now() + 360000);
+  await device.work;
+  assert.equal(device.values.measure_water_flow, null);
+  await device.onUninit();
+  assert.equal(model.devices.size, 0);
 });

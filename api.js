@@ -1,31 +1,43 @@
 'use strict';
 
-const { isTemperatureSensor, getTemperatureMeasurements } = require('./lib/temperature');
+const { isTemperatureSensor } = require('./lib/temperature');
+const { DEFAULT_PREFIX } = require('./lib/heishamon');
+const { brokerSettings } = require('./lib/mqtt');
 
-async function validateOutdoorSensor(homey, body) {
-  if (!body || typeof body.deviceId !== 'string' || typeof body.capabilityId !== 'string'
-    || typeof body.zoneId !== 'string' || Boolean(body.deviceId) !== Boolean(body.capabilityId)) {
-    throw new Error('Invalid outdoor temperature sensor selection.');
+function prepareBroker(homey, input) {
+  const previous = homey.settings.get('mqtt');
+  if (input === undefined) {
+    if (!previous?.url) throw new Error('An MQTT broker address is required.');
+    return null;
   }
-  let name = 'none';
-  if (body.deviceId) {
-    const api = await homey.app.getDevicesApi();
-    const device = await api.getDevice({ id: body.deviceId, $cache: false, $updateCache: false });
-    const source = getTemperatureMeasurements(device).find(item => item.capabilityId === body.capabilityId);
-    if (!source) throw new Error('Choose a device with a temperature measurement.');
-    name = source.name;
-  }
-  return { value: { deviceId: body.deviceId, capabilityId: body.capabilityId, zoneId: body.zoneId }, name };
+  const next = brokerSettings(input, previous);
+  if (next.url === previous?.url && next.username === previous.username && next.password === previous.password
+    && next.prefix === (previous.prefix ?? DEFAULT_PREFIX)) return null;
+  return next;
 }
 
-function storeOutdoorSensor(homey, selection) {
-  homey.settings.set('outdoor_temperature_sensor', selection.value);
-  process.stdout.write(`${new Date().toISOString()} [Virtual Thermostat] Outdoor temperature sensor saved: ${selection.name.replace(/[\r\n]+/g, ' ')}\n`);
+function saveBroker(homey, settings) {
+  if (settings) {
+    homey.settings.set('mqtt', settings);
+    homey.app.mqtt.configure(settings);
+  }
+  return { success: true, mqtt: publicBroker(homey) };
+}
+
+function publicBroker(homey) {
+  const settings = homey.settings.get('mqtt');
+  return {
+    url: settings?.url || '',
+    prefix: settings?.prefix ?? DEFAULT_PREFIX,
+    username: settings?.username || '',
+    hasPassword: Boolean(settings?.password),
+    status: homey.app.mqtt?.status || 'Not configured',
+  };
 }
 
 module.exports = {
   async getConfiguration({ homey }) {
-    const driver = homey.drivers.getDriver('virtual-thermostat');
+    const driver = homey.drivers.getDriver('heating-element');
     const thermostats = driver.getDevices().map(device => ({
       id: device.getData().id,
       name: device.getName(),
@@ -43,38 +55,32 @@ module.exports = {
     const zones = Object.values(zoneMap)
       .map(zone => ({ id: zone.id, name: zone.name }))
       .sort((a, b) => a.name.localeCompare(b.name));
-    const outdoorSensors = Object.values(devices).flatMap(getTemperatureMeasurements)
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const outdoorSensor = homey.settings.get('outdoor_temperature_sensor')
-      || { deviceId: '', capabilityId: '', zoneId: '' };
-    return { thermostats, sensors, zones, outdoorSensors, outdoorSensor };
-  },
-
-  async setOutdoorTemperatureSensor({ homey, body }) {
-    storeOutdoorSensor(homey, await validateOutdoorSensor(homey, body));
-    return { success: true };
+    return { mqtt: publicBroker(homey), thermostats, sensors, zones };
   },
 
   async setConfiguration({ homey, body }) {
-    if (!body || typeof body.thermostatId !== 'string' || typeof body.sensorId !== 'string') {
-      throw new Error('Invalid thermostat or sensor selection.');
+    if (body?.mqtt !== undefined && body.thermostatId === undefined && body.sensorId === undefined) {
+      return saveBroker(homey, prepareBroker(homey, body.mqtt));
     }
-    const device = homey.drivers.getDriver('virtual-thermostat').getDevices()
+    if (!body || typeof body.thermostatId !== 'string' || typeof body.sensorId !== 'string') {
+      throw new Error('Invalid heating element or sensor selection.');
+    }
+    const device = homey.drivers.getDriver('heating-element').getDevices()
       .find(thermostat => thermostat.getData().id === body.thermostatId);
-    if (!device) throw new Error('This thermostat no longer exists. Reload the settings.');
-    const outdoor = body.outdoorSensor === undefined ? null : await validateOutdoorSensor(homey, body.outdoorSensor);
+    if (!device) throw new Error('This heating element no longer exists. Reload the settings.');
+    const broker = prepareBroker(homey, body.mqtt);
     await device.configure(body.sensorId);
-    if (outdoor) storeOutdoorSensor(homey, outdoor);
-    return { success: true };
+    return saveBroker(homey, broker);
   },
 
   async setTemperatureSensor({ homey, body }) {
     if (!body || typeof body.thermostatId !== 'string' || typeof body.sensorId !== 'string') {
-      throw new Error('Invalid thermostat or sensor selection.');
+      throw new Error('Invalid heating element or sensor selection.');
     }
-    const device = homey.drivers.getDriver('virtual-thermostat').getDevices()
+    const device = homey.drivers.getDriver('heating-element').getDevices()
       .find(thermostat => thermostat.getData().id === body.thermostatId);
-    if (!device) throw new Error('This thermostat no longer exists. Reload the settings.');
+    if (!device) throw new Error('This heating element no longer exists. Reload the settings.');
+    prepareBroker(homey);
     await device.selectTemperatureSensor(body.sensorId);
     return { success: true };
   },

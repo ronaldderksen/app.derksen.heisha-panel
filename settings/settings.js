@@ -6,10 +6,7 @@ function onHomeyReady(Homey) {
   const status = get('status');
   const save = get('save');
   const reload = get('reload');
-  const outdoorStatus = get('outdoor-status');
-  const outdoor = { zone: get('outdoor-zone'), device: get('outdoor-sensor') };
   const sensor = { zone: get('zone'), device: get('sensor') };
-  const pickers = [sensor];
   const controls = [thermostat, sensor.zone, sensor.device, save, reload];
   let configuration;
   let busy = false;
@@ -25,75 +22,77 @@ function onHomeyReady(Homey) {
   }
 
   function updateSave() {
-    const thermostatInvalid = selectedThermostat() && pickers.some(picker => picker.device.value === '__choose__');
-    const outdoorInvalid = outdoor.device.value === '__choose__'
-      || Boolean(outdoor.device.value && !configuration?.outdoorSensors?.some(item => item.id === outdoor.device.value));
-    save.disabled = busy || !configuration || Boolean(thermostatInvalid) || outdoorInvalid;
+    save.disabled = busy || !configuration || Boolean(selectedThermostat() && sensor.device.value === '__choose__');
+  }
+
+  function showBroker(settings = {}) {
+    const url = settings.url || '';
+    const protocol = url.startsWith('mqtts://') ? 'mqtts://' : 'mqtt://';
+    get('mqtt-protocol').value = protocol;
+    get('mqtt-url').value = url.slice(protocol.length);
+    get('mqtt-prefix').value = settings.prefix ?? 'panasonic_heat_pump';
+    get('mqtt-user').value = settings.username || '';
+    get('mqtt-password').value = '';
+    get('mqtt-password').placeholder = settings.hasPassword ? 'Saved ••••••••' : '';
+    get('mqtt-clear').checked = false;
+    get('mqtt-clear-label').hidden = !settings.hasPassword;
+    get('mqtt-status').textContent = 'MQTT: ' + (settings.status || 'Not configured') + '. Press Refresh devices to update.';
   }
 
   function setBusy(value) {
+    get('mqtt-fields').disabled = value || !configuration;
     busy = value;
     for (const control of controls) control.disabled = value || !selectedThermostat();
     reload.disabled = value;
-    outdoor.zone.disabled = outdoor.device.disabled = value || !configuration;
     updateSave();
   }
 
-  function devicesForPicker(picker) {
-    return picker === outdoor ? configuration.outdoorSensors || [] : configuration.sensors;
-  }
-
-  function populateDevices(picker, devices, candidate) {
-    const feedback = picker === outdoor ? outdoorStatus : status;
-    const visible = devices.filter(device => !picker.zone.value
-      || (picker.zone.value === '__unassigned__' ? !device.zoneId : device.zoneId === picker.zone.value));
+  function populateDevices(candidate) {
+    const devices = configuration.sensors;
+    const visible = devices.filter(device => !sensor.zone.value
+      || (sensor.zone.value === '__unassigned__' ? !device.zoneId : device.zoneId === sensor.zone.value));
     const placeholder = new Option('Choose a device', '__choose__');
     placeholder.disabled = true;
-    picker.device.replaceChildren(placeholder, new Option(picker === sensor || picker === outdoor ? 'No sensor' : 'No device', ''));
+    sensor.device.replaceChildren(placeholder, new Option('No sensor', ''));
     for (const device of visible) {
       const label = device.name + ' (' + device.id.slice(-6) + ')' + (device.available ? '' : ' — unavailable');
-      picker.device.add(new Option(label, device.id));
+      sensor.device.add(new Option(label, device.id));
     }
-    if (!picker.zone.value && candidate && !devices.some(device => device.id === candidate)) {
-      picker.device.add(new Option('Previously selected device — missing', candidate));
+    if (!sensor.zone.value && candidate && !devices.some(device => device.id === candidate)) {
+      sensor.device.add(new Option('Previously selected device — missing', candidate));
     }
-    picker.device.value = Array.from(picker.device.options).some(option => option.value === candidate) ? candidate : '__choose__';
-    if (!visible.length) feedback.textContent = 'No matching devices in this zone. Choose another zone or All zones.';
-    else if (picker.device.value === '__choose__') feedback.textContent = 'Choose a device in this zone, then press Save.';
+    sensor.device.value = Array.from(sensor.device.options).some(option => option.value === candidate) ? candidate : '__choose__';
+    if (!visible.length) status.textContent = 'No matching devices in this zone. Choose another zone or All zones.';
+    else if (sensor.device.value === '__choose__') status.textContent = 'Choose a device in this zone, then press Save.';
     updateSave();
   }
 
-  function populatePicker(picker, devices, candidate, savedZone) {
+  function populatePicker(candidate) {
+    const devices = configuration.sensors;
     const source = devices.find(device => device.id === candidate);
-    picker.zone.replaceChildren(new Option('All zones', ''));
-    for (const item of configuration.zones) picker.zone.add(new Option(item.name, item.id));
-    if (devices.some(device => !device.zoneId)) picker.zone.add(new Option('No zone', '__unassigned__'));
-    const preferred = savedZone ?? source?.zoneId ?? '';
-    picker.zone.value = Array.from(picker.zone.options).some(option => option.value === preferred) ? preferred : '';
-    // Ensure an existing selection remains visible if its device moved to another zone.
-    if (source && preferred && source.zoneId !== preferred && !(preferred === '__unassigned__' && !source.zoneId)) {
-      picker.zone.value = source.zoneId || '';
-    }
-    populateDevices(picker, devices, candidate);
+    sensor.zone.replaceChildren(new Option('All zones', ''));
+    for (const item of configuration.zones) sensor.zone.add(new Option(item.name, item.id));
+    if (devices.some(device => !device.zoneId)) sensor.zone.add(new Option('No zone', '__unassigned__'));
+    const preferred = source?.zoneId ?? '';
+    sensor.zone.value = Array.from(sensor.zone.options).some(option => option.value === preferred) ? preferred : '';
+    populateDevices(candidate);
   }
 
   function showSelectedThermostat() {
     const selected = selectedThermostat();
     status.textContent = '';
-    populatePicker(sensor, configuration.sensors, selected?.sensorId || '');
-    if (!selected) status.textContent = 'Add a virtual thermostat in Homey first, then refresh this page.';
+    populatePicker(selected?.sensorId || '');
+    if (!selected) status.textContent = 'Add a heat pump heating element in Homey first, then refresh this page.';
     setBusy(false);
   }
 
   async function load() {
     const previous = thermostat.value;
     setBusy(true);
-    status.textContent = 'Loading thermostats, zones and devices…';
+    status.textContent = 'Loading heating elements, zones and devices…';
     try {
       configuration = await api('GET', '/configuration', null);
-      const outdoorSettings = configuration.outdoorSensor || {};
-      outdoorStatus.textContent = '';
-      populatePicker(outdoor, configuration.outdoorSensors || [], outdoorSettings.deviceId ? `${outdoorSettings.deviceId}/${outdoorSettings.capabilityId}` : '', outdoorSettings.zoneId);
+      showBroker(configuration.mqtt);
       thermostat.replaceChildren();
       for (const device of configuration.thermostats) thermostat.add(new Option(device.name, device.id));
       if (configuration.thermostats.some(device => device.id === previous)) thermostat.value = previous;
@@ -106,38 +105,38 @@ function onHomeyReady(Homey) {
   }
 
   thermostat.addEventListener('change', showSelectedThermostat);
-  for (const picker of [outdoor, ...pickers]) {
-    picker.zone.addEventListener('change', () => {
-      (picker === outdoor ? outdoorStatus : status).textContent = '';
-      populateDevices(picker, devicesForPicker(picker), picker.device.value);
-    });
-    picker.device.addEventListener('change', () => {
-      updateSave();
-      (picker === outdoor ? outdoorStatus : status).textContent = 'Press Save to apply these settings.';
-    });
-  }
+  sensor.zone.addEventListener('change', () => {
+    status.textContent = '';
+    populateDevices(sensor.device.value);
+  });
+  sensor.device.addEventListener('change', () => {
+    updateSave();
+    status.textContent = 'Press Save to apply these settings.';
+  });
   reload.addEventListener('click', load);
   get('configuration').addEventListener('submit', async event => {
     event.preventDefault();
     if (save.disabled) return;
     const selected = selectedThermostat();
-    const source = configuration.outdoorSensors?.find(item => item.id === outdoor.device.value);
-    const outdoorSensor = { deviceId: source?.deviceId || '', capabilityId: source?.capabilityId || '', zoneId: outdoor.zone.value };
-    const body = selected ? {
-      thermostatId: selected.id,
-      sensorId: sensor.device.value,
-      outdoorSensor,
-    } : outdoorSensor;
+    const body = selected ? { thermostatId: selected.id, sensorId: sensor.device.value } : {};
+    const address = get('mqtt-url').value.trim();
+    if (!address) {
+      status.textContent = 'Enter the MQTT broker address.';
+      return;
+    }
+    body.mqtt = {
+      url: get('mqtt-protocol').value + address,
+      prefix: get('mqtt-prefix').value.trim(),
+      username: get('mqtt-user').value.trim(),
+    };
+    if (get('mqtt-clear').checked) body.mqtt.password = '';
+    else if (get('mqtt-password').value) body.mqtt.password = get('mqtt-password').value;
     setBusy(true);
     status.textContent = 'Saving…';
     try {
-      await api('PUT', selected ? '/configuration' : '/outdoor-temperature-sensor', body);
-      configuration.outdoorSensor = outdoorSensor;
-      if (selected) {
-        selected.sensorId = body.sensorId;
-
-      }
-      outdoorStatus.textContent = '';
+      const result = await api('PUT', '/configuration', body);
+      showBroker(result.mqtt);
+      if (selected) selected.sensorId = body.sensorId;
       status.textContent = 'Settings saved.';
     } catch (err) {
       status.textContent = 'Could not save: ' + (err.message || String(err));

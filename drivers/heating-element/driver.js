@@ -3,7 +3,7 @@
 const Homey = require('homey');
 const { randomUUID } = require('node:crypto');
 
-module.exports = class VirtualThermostatDriver extends Homey.Driver {
+module.exports = class HeatingElementDriver extends Homey.Driver {
   async onPairListDevices() {
     return [{
       name: this.homey.__('device.name'),

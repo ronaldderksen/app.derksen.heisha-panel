@@ -1,9 +1,18 @@
 'use strict';
 
 const Homey = require('homey');
+const { TemperaturePublisher } = require('./lib/mqtt');
 const { HomeyAPI } = require('homey-api');
 
-module.exports = class VirtualThermostatApp extends Homey.App {
+module.exports = class AquareaPanelApp extends Homey.App {
+  onInit() {
+    if (this.homey.settings.get('outdoor_temperature_sensor') != null) {
+      this.homey.settings.unset('outdoor_temperature_sensor');
+    }
+    this.mqtt = new TemperaturePublisher();
+    this.mqtt.configure(this.homey.settings.get('mqtt'));
+  }
+
   async getDevicesApi() {
     if (this.stopping) throw new Error('App is stopping.');
     if (!this.apiPromise) {
@@ -39,6 +48,7 @@ module.exports = class VirtualThermostatApp extends Homey.App {
 
   async onUninit() {
     this.stopping = true;
+    this.mqtt?.close();
     await this.apiPromise?.catch(() => {});
     if (this.api) {
       const api = this.api;

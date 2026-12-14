@@ -1,5 +1,5 @@
 {
-  "id": "app.derksen.virtualthermostat",
+  "id": "app.derksen.aquarea-panel",
   "version": "1.0.0",
   "compatibility": ">=12.4.0",
   "sdk": 3,
@@ -8,10 +8,10 @@
     "local"
   ],
   "name": {
-    "en": "Virtual Thermostat"
+    "en": "Aquarea Panel"
   },
   "description": {
-    "en": "Virtual Thermostat"
+    "en": "Aquarea Panel"
   },
   "category": [
     "climate"
@@ -41,10 +41,6 @@
     "setConfiguration": {
       "method": "PUT",
       "path": "/configuration"
-    },
-    "setOutdoorTemperatureSensor": {
-      "method": "PUT",
-      "path": "/outdoor-temperature-sensor"
     }
   }
 }

@@ -1,10 +1,9 @@
 'use strict';
 
 const Homey = require('homey');
-const { syncSensorReadings } = require('../../lib/sensor-readings');
 const { isTemperatureSensor, temperatureInCelsius } = require('../../lib/temperature');
 
-module.exports = class VirtualThermostatDevice extends Homey.Device {
+module.exports = class HeatingElementDevice extends Homey.Device {
   async onInit() {
     this.stopped = false;
     const configuration = this.getStoreValue('thermostat_configuration');
@@ -12,17 +11,23 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
     this.generation = 0;
     this.work = Promise.resolve();
     // Remove controls and stored configuration from previous app versions.
+    for (const id of this.getCapabilities()) {
+      if (id.startsWith('measure_source')) await this.removeCapability(id);
+    }
     for (const id of ['onoff', 'quick_heat_status', 'slow_heat_status', 'measure_slow_heat_control']) {
       if (this.hasCapability(id)) await this.removeCapability(id);
     }
     await this.setStoreValue('thermostat_configuration', { sensorId: this.sensorId });
     await this.unsetStoreValue('slow_heat_corrections');
     this.registerCapabilityListener('target_temperature', async value => {
+      this.homey.app.mqtt.update(this, 'target_temperature', value);
       this.logAction(`Target temperature set to ${value} °C`);
     });
-    for (const capability of ['measure_temperature', 'measure_temperature.room', 'temperature_sensor_name']) {
+    for (const capability of this.driver.manifest.capabilities) {
       if (!this.hasCapability(capability)) {
         await this.addCapability(capability);
+        const options = this.driver.manifest.capabilitiesOptions[capability];
+        if (options) await this.setCapabilityOptions(capability, options);
         this.logAction(`Added capability: ${capability}`);
       }
     }
@@ -34,6 +39,8 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
       await this.setCapabilityValue('target_temperature', 20);
       this.logAction('Initialized target temperature: 20 °C');
     }
+    this.homey.app.mqtt.update(this, 'target_temperature', this.getCapabilityValue('target_temperature'));
+    this.homey.app.mqtt.heishamon.attach(this);
     this.logAction(`Started; target ${this.getCapabilityValue('target_temperature')} °C`);
     await this.refreshTemperature();
     this.scheduleRefresh();
@@ -53,6 +60,7 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
     const previous = this.getCapabilityValue('measure_temperature');
     await this.setCapabilityValue('measure_temperature', temperature);
     await this.setCapabilityValue('measure_temperature.room', temperature);
+    this.homey.app.mqtt.update(this, 'temperature', temperature);
     if (previous !== temperature) {
       this.logAction(temperature === null ? 'Room temperature cleared; no valid reading' : `Room temperature updated: ${temperature} °C`);
     }
@@ -71,9 +79,10 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
     if (this.stopped) return;
     this.refreshTimer = this.homey.setTimeout(async () => {
       try {
+        this.homey.app.mqtt.heishamon.expire();
         await this.refreshTemperature();
       } catch (err) {
-        this.logFailure('Refreshing thermostat:', err);
+        this.logFailure('Refreshing heating element:', err);
       } finally {
         this.scheduleRefresh();
       }
@@ -82,7 +91,7 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
 
   enqueue(action) {
     const task = this.work.then(action);
-    this.work = task.catch(err => this.logFailure('Thermostat operation:', err));
+    this.work = task.catch(err => this.logFailure('Heating element operation:', err));
     return task;
   }
 
@@ -99,13 +108,16 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
       if (!isTemperatureSensor(sensor)) throw new Error('Choose a device with a temperature sensor.');
       name = sensor.name || sensorId;
     }
-    await this.enqueue(async () => {
-      if (this.stopped) throw new Error('The thermostat is stopping. Try again after restarting the app.');
+    const changed = await this.enqueue(async () => {
+      if (this.stopped) throw new Error('The heating element is stopping. Try again after restarting the app.');
       await this.setStoreValue('thermostat_configuration', { sensorId });
-      if (this.sensorId !== sensorId) this.generation++;
+      if (this.sensorId === sensorId) return false;
+      this.generation++;
       this.sensorId = sensorId;
-      this.logAction(`Settings saved: room sensor ${name}; applies on the next update`);
+      this.logAction(`Settings saved: room sensor ${name}`);
+      return true;
     });
+    if (changed) await this.refreshTemperature();
   }
 
   refreshTemperature() {
@@ -117,7 +129,7 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
           this.detachSensor();
           await this.updateMeasuredTemperature(null);
           await this.setCapabilityValue('temperature_sensor_name', 'Not selected');
-          await this.updateWarning('Select a room temperature sensor in the Virtual Thermostat app settings.');
+          await this.updateWarning('Select a room temperature sensor in the Aquarea Panel app settings.');
           return;
         }
         const api = await this.homey.app.getDevicesApi();
@@ -156,16 +168,8 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
         if (generation !== this.generation || this.stopped) return;
         this.detachSensor();
         await this.updateMeasuredTemperature(null);
-        await this.updateWarning('Room temperature sensor unavailable. Check the sensor or choose another in the Virtual Thermostat app settings.');
+        await this.updateWarning('Room temperature sensor unavailable. Check the sensor or choose another in the Aquarea Panel app settings.');
         this.logFailure('Reading room temperature:', err);
-      } finally {
-        if (!this.stopped) {
-          try {
-            await syncSensorReadings(this);
-          } catch (err) {
-            this.logFailure('Updating sensor measurements:', err);
-          }
-        }
       }
     });
   }
@@ -191,6 +195,7 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
   async onUninit() {
     const wasStopped = this.stopped;
     this.stopped = true;
+    this.homey.app.mqtt.heishamon.detach(this);
     this.generation++;
     if (this.refreshTimer) this.homey.clearTimeout(this.refreshTimer);
     this.detachSensor();
@@ -198,7 +203,12 @@ module.exports = class VirtualThermostatDevice extends Homey.Device {
     if (!wasStopped) this.logAction('Stopped');
   }
 
+  onRenamed(name) {
+    this.homey.app.mqtt.rename(this, name);
+  }
+
   async onDeleted() {
     await this.onUninit();
+    this.homey.app.mqtt.remove(this);
   }
 };

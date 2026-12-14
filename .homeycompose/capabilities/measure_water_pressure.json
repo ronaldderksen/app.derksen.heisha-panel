@@ -1,0 +1,14 @@
+{
+  "type": "number",
+  "title": {
+    "en": "Water pressure",
+    "nl": "Waterdruk"
+  },
+  "units": {
+    "en": "bar"
+  },
+  "decimals": 2,
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor"
+}
