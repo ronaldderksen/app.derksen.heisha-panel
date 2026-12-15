@@ -37,11 +37,11 @@ function publicBroker(homey) {
 
 module.exports = {
   async getConfiguration({ homey }) {
-    const driver = homey.drivers.getDriver('heating-element');
-    const thermostats = driver.getDevices().map(device => ({
+    const driver = homey.drivers.getDriver('heisha-panel');
+    const panels = driver.getDevices().map(device => ({
       id: device.getData().id,
       name: device.getName(),
-      sensorId: device.getStoreValue('thermostat_configuration')?.sensorId ?? device.getStoreValue('temperature_sensor_id') ?? '',
+      sensorId: device.getStoreValue('temperature_sensor_id') ?? '',
     }));
     const api = await homey.app.getDevicesApi();
     const [devices, zoneMap] = await Promise.all([
@@ -55,31 +55,31 @@ module.exports = {
     const zones = Object.values(zoneMap)
       .map(zone => ({ id: zone.id, name: zone.name }))
       .sort((a, b) => a.name.localeCompare(b.name));
-    return { mqtt: publicBroker(homey), thermostats, sensors, zones };
+    return { mqtt: publicBroker(homey), panels, sensors, zones };
   },
 
   async setConfiguration({ homey, body }) {
-    if (body?.mqtt !== undefined && body.thermostatId === undefined && body.sensorId === undefined) {
+    if (body?.mqtt !== undefined && body.panelId === undefined && body.sensorId === undefined) {
       return saveBroker(homey, prepareBroker(homey, body.mqtt));
     }
-    if (!body || typeof body.thermostatId !== 'string' || typeof body.sensorId !== 'string') {
-      throw new Error('Invalid heating element or sensor selection.');
+    if (!body || typeof body.panelId !== 'string' || typeof body.sensorId !== 'string') {
+      throw new Error('Invalid panel or sensor selection.');
     }
-    const device = homey.drivers.getDriver('heating-element').getDevices()
-      .find(thermostat => thermostat.getData().id === body.thermostatId);
-    if (!device) throw new Error('This heating element no longer exists. Reload the settings.');
+    const device = homey.drivers.getDriver('heisha-panel').getDevices()
+      .find(panel => panel.getData().id === body.panelId);
+    if (!device) throw new Error('This panel no longer exists. Reload the settings.');
     const broker = prepareBroker(homey, body.mqtt);
     await device.configure(body.sensorId);
     return saveBroker(homey, broker);
   },
 
   async setTemperatureSensor({ homey, body }) {
-    if (!body || typeof body.thermostatId !== 'string' || typeof body.sensorId !== 'string') {
-      throw new Error('Invalid heating element or sensor selection.');
+    if (!body || typeof body.panelId !== 'string' || typeof body.sensorId !== 'string') {
+      throw new Error('Invalid panel or sensor selection.');
     }
-    const device = homey.drivers.getDriver('heating-element').getDevices()
-      .find(thermostat => thermostat.getData().id === body.thermostatId);
-    if (!device) throw new Error('This heating element no longer exists. Reload the settings.');
+    const device = homey.drivers.getDriver('heisha-panel').getDevices()
+      .find(panel => panel.getData().id === body.panelId);
+    if (!device) throw new Error('This panel no longer exists. Reload the settings.');
     prepareBroker(homey);
     await device.selectTemperatureSensor(body.sensorId);
     return { success: true };

@@ -3,22 +3,12 @@
 const Homey = require('homey');
 const { isTemperatureSensor, temperatureInCelsius } = require('../../lib/temperature');
 
-module.exports = class HeatingElementDevice extends Homey.Device {
+module.exports = class HeishaPanelDevice extends Homey.Device {
   async onInit() {
     this.stopped = false;
-    const configuration = this.getStoreValue('thermostat_configuration');
-    this.sensorId = configuration?.sensorId ?? this.getStoreValue('temperature_sensor_id') ?? '';
+    this.sensorId = this.getStoreValue('temperature_sensor_id') ?? '';
     this.generation = 0;
     this.work = Promise.resolve();
-    // Remove controls and stored configuration from previous app versions.
-    for (const id of this.getCapabilities()) {
-      if (id.startsWith('measure_source')) await this.removeCapability(id);
-    }
-    for (const id of ['onoff', 'quick_heat_status', 'slow_heat_status', 'measure_slow_heat_control']) {
-      if (this.hasCapability(id)) await this.removeCapability(id);
-    }
-    await this.setStoreValue('thermostat_configuration', { sensorId: this.sensorId });
-    await this.unsetStoreValue('slow_heat_corrections');
     this.registerCapabilityListener('target_temperature', async value => {
       this.homey.app.mqtt.update(this, 'target_temperature', value);
       this.logAction(`Target temperature set to ${value} °C`);
@@ -82,7 +72,7 @@ module.exports = class HeatingElementDevice extends Homey.Device {
         this.homey.app.mqtt.heishamon.expire();
         await this.refreshTemperature();
       } catch (err) {
-        this.logFailure('Refreshing heating element:', err);
+        this.logFailure('Refreshing panel:', err);
       } finally {
         this.scheduleRefresh();
       }
@@ -91,7 +81,7 @@ module.exports = class HeatingElementDevice extends Homey.Device {
 
   enqueue(action) {
     const task = this.work.then(action);
-    this.work = task.catch(err => this.logFailure('Heating element operation:', err));
+    this.work = task.catch(err => this.logFailure('Panel operation:', err));
     return task;
   }
 
@@ -109,8 +99,8 @@ module.exports = class HeatingElementDevice extends Homey.Device {
       name = sensor.name || sensorId;
     }
     const changed = await this.enqueue(async () => {
-      if (this.stopped) throw new Error('The heating element is stopping. Try again after restarting the app.');
-      await this.setStoreValue('thermostat_configuration', { sensorId });
+      if (this.stopped) throw new Error('The panel is stopping. Try again after restarting the app.');
+      await this.setStoreValue('temperature_sensor_id', sensorId);
       if (this.sensorId === sensorId) return false;
       this.generation++;
       this.sensorId = sensorId;
@@ -129,7 +119,7 @@ module.exports = class HeatingElementDevice extends Homey.Device {
           this.detachSensor();
           await this.updateMeasuredTemperature(null);
           await this.setCapabilityValue('temperature_sensor_name', 'Not selected');
-          await this.updateWarning('Select a room temperature sensor in the Aquarea Panel app settings.');
+          await this.updateWarning('Select a room temperature sensor in the Heisha Panel app settings.');
           return;
         }
         const api = await this.homey.app.getDevicesApi();
@@ -168,7 +158,7 @@ module.exports = class HeatingElementDevice extends Homey.Device {
         if (generation !== this.generation || this.stopped) return;
         this.detachSensor();
         await this.updateMeasuredTemperature(null);
-        await this.updateWarning('Room temperature sensor unavailable. Check the sensor or choose another in the Aquarea Panel app settings.');
+        await this.updateWarning('Room temperature sensor unavailable. Check the sensor or choose another in the Heisha Panel app settings.');
         this.logFailure('Reading room temperature:', err);
       }
     });

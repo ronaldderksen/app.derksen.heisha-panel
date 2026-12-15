@@ -1,5 +1,5 @@
 {
-  "id": "app.derksen.aquarea-panel",
+  "id": "app.derksen.heisha-panel",
   "version": "1.0.0",
   "compatibility": ">=12.4.0",
   "sdk": 3,
@@ -8,10 +8,12 @@
     "local"
   ],
   "name": {
-    "en": "Aquarea Panel"
+    "en": "Heisha Panel",
+    "nl": "Heisha Panel"
   },
   "description": {
-    "en": "Aquarea Panel"
+    "en": "Share room temperatures and setpoints via MQTT and monitor your Panasonic heat pump with HeishaMon",
+    "nl": "Deel kamertemperaturen en streefwaarden via MQTT en volg je Panasonic-warmtepomp met HeishaMon"
   },
   "category": [
     "climate"
@@ -28,7 +30,7 @@
     "name": "Ronald Derksen",
     "email": "ronald@derksen-it.nl"
   },
-  "brandColor": "#216b87",
+  "brandColor": "#102b29",
   "api": {
     "getConfiguration": {
       "method": "GET",

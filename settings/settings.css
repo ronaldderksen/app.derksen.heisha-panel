@@ -5,7 +5,7 @@ html {
   overscroll-behavior-x: none;
 }
 
-body.thermostat-settings {
+body.panel-settings {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -15,13 +15,13 @@ body.thermostat-settings {
   overflow-x: clip;
 }
 
-.thermostat-settings *,
-.thermostat-settings *::before,
-.thermostat-settings *::after {
+.panel-settings *,
+.panel-settings *::before,
+.panel-settings *::after {
   box-sizing: border-box;
 }
 
-.thermostat-settings .homey-header {
+.panel-settings .homey-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -34,20 +34,20 @@ body.thermostat-settings {
   overflow-wrap: anywhere;
 }
 
-.thermostat-settings .homey-title {
+.panel-settings .homey-title {
   margin: 0;
   font-size: 20px;
   line-height: 1.25;
 }
 
-.thermostat-settings .homey-subtitle {
+.panel-settings .homey-subtitle {
   grid-column: 1;
   margin: 0;
   font-size: 13px;
   line-height: 1.35;
 }
 
-.thermostat-settings #reload {
+.panel-settings #reload {
   grid-column: 2;
   grid-row: 1 / 3;
   width: auto;
@@ -72,7 +72,7 @@ body.thermostat-settings {
 }
 
 #configuration .settings-section {
-  --section-accent: #216b87;
+  --section-accent: #18745f;
   min-inline-size: 0;
   width: 100%;
   max-width: 100%;

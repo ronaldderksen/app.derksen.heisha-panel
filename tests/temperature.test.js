@@ -15,7 +15,7 @@ function fixture() {
   const errors = [];
   class Device {
     constructor() {
-      this.driver = { manifest: require('../drivers/heating-element/driver.compose.json') };
+      this.driver = { manifest: require('../drivers/heisha-panel/driver.compose.json') };
       this.values = { target_temperature: 22.5 };
       this.capabilities = new Set(['target_temperature']);
       this.store = {};
@@ -50,7 +50,7 @@ function fixture() {
     async setStoreValue(id, value) { this.store[id] = value; }
     async setWarning(message) { this.warning = message; }
     async unsetWarning() { this.warning = null; }
-    getName() { return 'Living room thermostat'; }
+    getName() { return 'Living room panel'; }
     log(message) { logs.push(message); }
     error(message) { errors.push(message); }
   }
@@ -63,7 +63,7 @@ function fixture() {
     module: { exports: {} },
     require: id => id === 'homey' ? { Device } : helpers,
   };
-  vm.runInNewContext(fs.readFileSync(require.resolve('../drivers/heating-element/device'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(require.resolve('../drivers/heisha-panel/device'), 'utf8'), context);
   function sensor(id, value, units = '°C') {
     const result = {
       id, name: id, available: true, capabilities: ['measure_temperature'],
@@ -105,10 +105,10 @@ test('validates readings without converting missing values to zero', () => {
   }
   assert.equal(helpers.temperatureInCelsius(0), 0);
   assert.equal(helpers.temperatureInCelsius(68, '°F'), 20);
-  assert.equal(helpers.isTemperatureSensor({ driverId: 'homey:app:app.derksen.aquarea-panel:heating-element', capabilities: ['measure_temperature'] }), false);
+  assert.equal(helpers.isTemperatureSensor({ driverId: 'homey:app:app.derksen.heisha-panel:heisha-panel', capabilities: ['measure_temperature'] }), false);
 });
 
-test('migrates existing thermostats and preserves target temperature', async () => {
+test('initializes panel capabilities and preserves target temperature', async () => {
   const { device } = fixture();
   await device.onInit();
   assert.equal(device.values.target_temperature, 22.5);
@@ -174,7 +174,7 @@ test('clears invalid, unavailable and deleted sensor readings, then recovers', a
   assert.equal(device.values.measure_temperature, null);
   assert.ok(device.warning);
   await selectAndRefresh(device, '');
-  assert.equal(device.store.thermostat_configuration.sensorId, '');
+  assert.equal(device.store.temperature_sensor_id, '');
   assert.equal(device.values.temperature_sensor_name, 'Not selected');
   await device.onUninit();
 });
@@ -192,13 +192,13 @@ test('restores a stored sensor on restart and initializes a new setpoint', async
   await device.onUninit();
 });
 
-test('activity log uses only a timestamp, thermostat name and message without Homey logger prefixes', async () => {
+test('activity log uses only a timestamp, panel name and message without Homey logger prefixes', async () => {
   const { device, logs, errors } = fixture();
   device.log = device.error = () => { throw new Error('SDK logger should not be used'); };
-  device.logAction('Started; thermostat on, target 20 °C');
+  device.logAction('Started; panel on, target 20 °C');
   device.logFailure('Output failed:', new Error('Device unavailable'));
-  assert.match(logs[0], /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[Living room thermostat\] Started; thermostat on, target 20 °C$/);
-  assert.match(errors[0], /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[Living room thermostat\] ERROR: Output failed: Device unavailable$/);
+  assert.match(logs[0], /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[Living room panel\] Started; panel on, target 20 °C$/);
+  assert.match(errors[0], /^\d{4}-\d{2}-\d{2}T[\d:.]+Z \[Living room panel\] ERROR: Output failed: Device unavailable$/);
   assert.ok([...logs, ...errors].every(line => !/\[(log|ManagerDrivers|Driver:|Device:)/.test(line)));
 });
 
@@ -269,32 +269,23 @@ test('replacing the API connection rebuilds the subscription once and ignores th
   await device.onUninit();
 });
 
-test('removes measurement fields from the earlier implementation', async () => {
+test('clears stale outdoor temperature on startup', async () => {
   const { device } = fixture();
   device.capabilities.add('measure_temperature.outdoor');
   device.values['measure_temperature.outdoor'] = 12;
-  device.capabilities.add('measure_source.vt_old');
-  device.capabilities.add('measure_source_1');
   await device.onInit();
   assert.ok(device.hasCapability('measure_temperature.outdoor'));
   assert.equal(device.values['measure_temperature.outdoor'], null);
-  assert.equal(device.getCapabilities().some(id => id.startsWith('measure_source')), false);
   await device.onUninit();
 });
 
 
-test('removes legacy heating controls and keeps only the target writable without output commands', async () => {
+test('restores the room sensor and keeps only the target writable without output commands', async () => {
   const { device, sensor, writes } = fixture();
   sensor('Room', 18);
-  const removed = ['onoff', 'quick_heat_status', 'slow_heat_status', 'measure_slow_heat_control'];
-  for (const id of removed) device.capabilities.add(id);
-  device.store.thermostat_configuration = { sensorId: 'Room', heating: { quick: { deviceId: 'heater' } } };
-  device.store.slow_heat_corrections = { 20: 2 };
+  device.store.temperature_sensor_id = 'Room';
   await device.onInit();
-  for (const id of removed) assert.equal(device.hasCapability(id), false);
-  assert.equal(device.store.thermostat_configuration.sensorId, 'Room');
-  assert.equal('heating' in device.store.thermostat_configuration, false);
-  assert.equal(device.store.slow_heat_corrections, undefined);
+  assert.equal(device.values.measure_temperature, 18);
   assert.equal(device.values.target_temperature, 22.5);
   assert.deepEqual(Object.keys(device.listeners), ['target_temperature']);
   await device.listeners.target_temperature(21);
@@ -421,11 +412,11 @@ test('only the full target_temperature topic updates Homey, without echo or stal
   });
   const publisher = device.homey.app.mqtt;
   publisher.connect = () => client;
-  device.getName = () => 'Aquarea Panel';
+  device.getName = () => 'Heisha Panel';
   publisher.configure({ url: 'mqtt://localhost' });
   client.emit('connect');
   await device.onInit();
-  const target = 'sensors/aquarea_panel/target_temperature';
+  const target = 'sensors/heisha_panel/target_temperature';
   assert.deepEqual([...subscriptions].filter(topic => topic.startsWith('sensors/')), [target]);
   const receive = (topic, value, retain = false) => client.emit('message', topic, Buffer.from(value), { retain });
   sent.length = 0;
@@ -437,7 +428,7 @@ test('only the full target_temperature topic updates Homey, without echo or stal
   await device.work;
   receive(target, '20', true);
   receive('sensors/other/target_temperature', '20');
-  receive('sensors/aquarea_panel/target_temp', '20');
+  receive('sensors/heisha_panel/target_temp', '20');
   for (const value of ['', 'NaN', '21.55', '0x10', '36', '4.9', '22 °C']) receive(target, value);
   await device.work;
   assert.equal(device.values.target_temperature, 22.5);

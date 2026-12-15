@@ -95,13 +95,12 @@ test('a pending zones request cannot issue API work once shutdown has started', 
   assert.equal(zoneCalls, 0);
 });
 
-test('startup removes the obsolete outdoor selection and keeps broker settings', async () => {
+test('startup keeps broker settings', async () => {
   const app = fixture();
   const settings = new Map([
-    ['outdoor_temperature_sensor', { deviceId: 'old' }],
     ['mqtt', { url: '' }],
   ]);
-  app.homey = { settings: { get: key => settings.get(key), unset: key => settings.delete(key) } };
+  app.homey = { settings: { get: key => settings.get(key) } };
   await app.onInit();
   assert.deepEqual([...settings], [['mqtt', { url: '' }]]);
   await app.onUninit();

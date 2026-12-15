@@ -17,11 +17,11 @@ async function settingsPage(unused, options = {}) {
     addEventListener(event, handler) { this.handlers[event] = handler; }
     async emit(event) { await this.handlers[event]({ preventDefault() {} }); }
   }
-  const elements = Object.fromEntries(['mqtt-prefix', 'mqtt-protocol', 'mqtt-url', 'mqtt-user', 'mqtt-password', 'mqtt-clear', 'mqtt-clear-label', 'mqtt-fields', 'mqtt-status', 'thermostat', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration'].map(id => [id, new Element()]));
+  const elements = Object.fromEntries(['mqtt-prefix', 'mqtt-protocol', 'mqtt-url', 'mqtt-user', 'mqtt-password', 'mqtt-clear', 'mqtt-clear-label', 'mqtt-fields', 'mqtt-status', 'panel', 'zone', 'sensor', 'save', 'reload', 'status', 'configuration'].map(id => [id, new Element()]));
   const writes = [];
   const configuration = {
     mqtt: options.mqtt || { url: 'mqtt://broker.local' },
-    thermostats: [{ id: 'thermostat', name: 'Thermostat', sensorId: 'living' }],
+    panels: [{ id: 'panel', name: 'Panel', sensorId: 'living' }],
     zones: [{ id: 'room', name: 'Room' }, { id: 'child', name: 'Child zone' }, { id: 'empty', name: 'Empty zone' }],
     sensors: [
       { id: 'living', name: 'Living room', zoneId: 'room' },
@@ -30,7 +30,7 @@ async function settingsPage(unused, options = {}) {
     ],
   };
   if (options.empty) {
-    configuration.thermostats = [];
+    configuration.panels = [];
     configuration.sensors = [];
   }
   const context = {
@@ -89,11 +89,11 @@ test('all zones, no zone and empty zones are handled without changing saved sele
 
 
 
-test('an empty installation prompts adding a thermostat instead of changing zones', async () => {
+test('an empty installation prompts adding a panel instead of changing zones', async () => {
   const { elements } = await settingsPage(undefined, { empty: true });
-  assert.match(elements.status.textContent, /Add a heat pump heating element/);
+  assert.match(elements.status.textContent, /Add a Heisha Panel device/);
   assert.equal(elements.save.disabled, false);
-  assert.equal(elements.thermostat.disabled, true);
+  assert.equal(elements.panel.disabled, true);
   assert.equal(elements.reload.disabled, false);
 });
 

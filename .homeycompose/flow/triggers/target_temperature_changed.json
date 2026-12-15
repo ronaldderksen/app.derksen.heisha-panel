@@ -19,7 +19,7 @@
     {
       "type": "device",
       "name": "device",
-      "filter": "driver_id=heating-element"
+      "filter": "driver_id=heisha-panel"
     }
   ]
 }

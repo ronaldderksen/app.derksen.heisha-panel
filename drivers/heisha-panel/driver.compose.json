@@ -1,7 +1,7 @@
 {
   "name": {
-    "en": "Heat pump heating element",
-    "nl": "Verwarmingselement warmtepomp"
+    "en": "Heisha Panel",
+    "nl": "Heisha Panel"
   },
   "class": "thermostat",
   "capabilities": [

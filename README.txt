@@ -1,6 +1,13 @@
-Aquarea Panel
+Heisha Panel
 
-Add a Heat pump heating element device in Homey. Set the target temperature between
+Heisha Panel connects Homey to Heisha Panel touchscreens via MQTT and
+displays readings from Panasonic heat pumps through HeishaMon.
+
+This is a separate Homey app (app.derksen.heisha-panel). Add devices again,
+configure the broker and room sensors, and update any Flows that used the
+previous app. Settings and devices are not imported.
+
+Add a Heisha Panel device in Homey. Set the target temperature between
 5 and 35 °C, in steps of 0.5 °C. The initial temperature is 20 °C.
 The selected temperature is preserved across app restarts.
 
@@ -11,13 +18,13 @@ Install on Homey:
 
 Room temperature sensor
 
-Open Homey → More → Apps → Aquarea Panel → Configure App.
-Choose your heating element, filter by Sensor zone, select its room temperature
+Open Homey → More → Apps → Heisha Panel → Configure App.
+Choose your panel, filter by Sensor zone, select its room temperature
 sensor, then press Save all settings. All zones shows every sensor; a zone filter shows only
 sensors assigned directly to that zone. The selected sensor is displayed
 on the normal device screen under Room temperature sensor.
 
-The heating element shows the sensor's measured temperature alongside the target
+The panel shows the sensor's measured temperature alongside the target
 temperature. Updates are received live and checked again every 30 seconds.
 These checks preserve the live subscription to an unchanged sensor.
 Select No sensor to disconnect it. Missing, unavailable or invalid readings
@@ -39,11 +46,15 @@ changing the protocol, broker address or username.
 The app converts Homey device names to lowercase MQTT topic segments.
 It strips accents, replaces spaces and special characters with underscores,
 and keeps digits, dots and hyphens. The longest topic is limited to 127 bytes.
-Choose names that remain unique after conversion. Aquarea Panel publishes
-retained values in °C without a unit suffix on these topics:
+Choose names that remain unique after conversion. A device named Heisha Panel
+publishes retained values in °C without a unit suffix on these topics:
 
-  sensors/aquarea_panel/target_temperature    21.5
-  sensors/aquarea_panel/temperature           20.2
+  sensors/heisha_panel/target_temperature    21.5
+  sensors/heisha_panel/temperature           20.2
+
+Select the matching temperature topic on your touchscreen. Give each Homey
+device a unique name before connecting to MQTT. For example, Living Room
+uses sensors/living_room/temperature and sensors/living_room/target_temperature.
 
 Homey also listens on the full target_temperature topic for each panel.
 A valid incoming target (5–35 °C, up to one decimal place) updates Homey
@@ -51,13 +62,16 @@ without being published back. On connection the app restores the retained
 target, unless the user changed it in Homey while disconnected. If no valid
 target arrives within two seconds of subscription, Homey publishes its own.
 The broker account needs read and write access to the target topic.
+Homey publishes changes immediately. While connected, it republishes each
+valid room temperature and target at least every five minutes, even when
+unchanged. This keeps both topics visible in the panel's selection lists.
 Room measurements are published again on connection.
 If the room sensor is removed or unavailable, the app clears its retained
 reading.
 
 HeishaMon readings
 
-All heating elements display readings from one heat pump on the configured
+All panels display readings from one heat pump on the configured
 MQTT broker. Set the HeishaMon topic prefix in Configure App if it differs
 from panasonic_heat_pump. The broker account needs read access to the LWT
 topic under that prefix and the following topics under its main/ branch.

@@ -2,12 +2,12 @@
 
 function onHomeyReady(Homey) {
   const get = id => document.getElementById(id);
-  const thermostat = get('thermostat');
+  const panel = get('panel');
   const status = get('status');
   const save = get('save');
   const reload = get('reload');
   const sensor = { zone: get('zone'), device: get('sensor') };
-  const controls = [thermostat, sensor.zone, sensor.device, save, reload];
+  const controls = [panel, sensor.zone, sensor.device, save, reload];
   let configuration;
   let busy = false;
 
@@ -17,12 +17,12 @@ function onHomeyReady(Homey) {
     });
   }
 
-  function selectedThermostat() {
-    return configuration?.thermostats.find(device => device.id === thermostat.value);
+  function selectedPanel() {
+    return configuration?.panels.find(device => device.id === panel.value);
   }
 
   function updateSave() {
-    save.disabled = busy || !configuration || Boolean(selectedThermostat() && sensor.device.value === '__choose__');
+    save.disabled = busy || !configuration || Boolean(selectedPanel() && sensor.device.value === '__choose__');
   }
 
   function showBroker(settings = {}) {
@@ -42,7 +42,7 @@ function onHomeyReady(Homey) {
   function setBusy(value) {
     get('mqtt-fields').disabled = value || !configuration;
     busy = value;
-    for (const control of controls) control.disabled = value || !selectedThermostat();
+    for (const control of controls) control.disabled = value || !selectedPanel();
     reload.disabled = value;
     updateSave();
   }
@@ -78,25 +78,25 @@ function onHomeyReady(Homey) {
     populateDevices(candidate);
   }
 
-  function showSelectedThermostat() {
-    const selected = selectedThermostat();
+  function showSelectedPanel() {
+    const selected = selectedPanel();
     status.textContent = '';
     populatePicker(selected?.sensorId || '');
-    if (!selected) status.textContent = 'Add a heat pump heating element in Homey first, then refresh this page.';
+    if (!selected) status.textContent = 'Add a Heisha Panel device in Homey first, then refresh this page.';
     setBusy(false);
   }
 
   async function load() {
-    const previous = thermostat.value;
+    const previous = panel.value;
     setBusy(true);
-    status.textContent = 'Loading heating elements, zones and devices…';
+    status.textContent = 'Loading panels, zones and devices…';
     try {
       configuration = await api('GET', '/configuration', null);
       showBroker(configuration.mqtt);
-      thermostat.replaceChildren();
-      for (const device of configuration.thermostats) thermostat.add(new Option(device.name, device.id));
-      if (configuration.thermostats.some(device => device.id === previous)) thermostat.value = previous;
-      showSelectedThermostat();
+      panel.replaceChildren();
+      for (const device of configuration.panels) panel.add(new Option(device.name, device.id));
+      if (configuration.panels.some(device => device.id === previous)) panel.value = previous;
+      showSelectedPanel();
     } catch (err) {
       status.textContent = 'Could not load devices: ' + (err.message || String(err)) + '. Press Refresh devices to retry.';
       busy = false;
@@ -104,7 +104,7 @@ function onHomeyReady(Homey) {
     }
   }
 
-  thermostat.addEventListener('change', showSelectedThermostat);
+  panel.addEventListener('change', showSelectedPanel);
   sensor.zone.addEventListener('change', () => {
     status.textContent = '';
     populateDevices(sensor.device.value);
@@ -117,8 +117,8 @@ function onHomeyReady(Homey) {
   get('configuration').addEventListener('submit', async event => {
     event.preventDefault();
     if (save.disabled) return;
-    const selected = selectedThermostat();
-    const body = selected ? { thermostatId: selected.id, sensorId: sensor.device.value } : {};
+    const selected = selectedPanel();
+    const body = selected ? { panelId: selected.id, sensorId: sensor.device.value } : {};
     const address = get('mqtt-url').value.trim();
     if (!address) {
       status.textContent = 'Enter the MQTT broker address.';

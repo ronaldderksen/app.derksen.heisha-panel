@@ -4,11 +4,8 @@ const Homey = require('homey');
 const { TemperaturePublisher } = require('./lib/mqtt');
 const { HomeyAPI } = require('homey-api');
 
-module.exports = class AquareaPanelApp extends Homey.App {
+module.exports = class HeishaPanelApp extends Homey.App {
   onInit() {
-    if (this.homey.settings.get('outdoor_temperature_sensor') != null) {
-      this.homey.settings.unset('outdoor_temperature_sensor');
-    }
     this.mqtt = new TemperaturePublisher();
     this.mqtt.configure(this.homey.settings.get('mqtt'));
   }
