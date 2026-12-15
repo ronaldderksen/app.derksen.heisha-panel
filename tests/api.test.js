@@ -1,5 +1,6 @@
 'use strict';
 
+const translate = require('./translate');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const api = require('../api');
@@ -15,6 +16,7 @@ function fixture() {
   }));
   const settings = new Map([['mqtt', { url: 'mqtt://broker.local', username: '', password: '' }]]);
   const homey = {
+    __: translate('en'),
     settings: { get: key => settings.get(key), set: (key, value) => settings.set(key, value) },
     drivers: { getDriver: id => { assert.equal(id, 'heisha-panel'); return { getDevices: () => panels }; } },
     app: { getZones: async () => ({ room: { id: 'room', name: 'Living room' }, upstairs: { id: 'upstairs', name: 'Upstairs' } }), getDevicesApi: async () => ({ getDevices: async () => ({
@@ -67,7 +69,7 @@ test('configuration saves the room sensor for only the selected panel', async ()
 test('broker settings keep passwords private and never reuse them for another broker', async () => {
   const { homey, settings } = fixture();
   const changes = [];
-  homey.app.mqtt = { configure: options => changes.push(options), status: 'Connected' };
+  homey.app.mqtt = { configure: options => changes.push(options), status: 'broker.connected' };
   const mqtt = { url: 'mqtts://broker.local:8883', username: 'panel', password: 'secret' };
   const body = { mqtt };
   await api.setConfiguration({ homey, body });
@@ -110,4 +112,14 @@ test('changing the HeishaMon prefix keeps broker credentials and rejects wildcar
   mqtt.prefix = 'home/#';
   await assert.rejects(api.setConfiguration({ homey, body: { mqtt } }), /prefix/);
   assert.equal(settings.get('mqtt').prefix, 'home/pump');
+});
+
+test('broker and panel errors are translated for Dutch users', async () => {
+  const { homey } = fixture();
+  homey.__ = translate('nl');
+  homey.app.mqtt = { status: 'broker.connected' };
+  assert.equal((await api.getConfiguration({ homey })).mqtt.status, 'Verbonden');
+  const mqtt = { url: 'mqtt://broker.local', username: '', password: 'secret' };
+  await assert.rejects(api.setConfiguration({ homey, body: { mqtt } }), /gebruikersnaam/);
+  await assert.rejects(api.setConfiguration({ homey, body: {} }), /Ongeldige keuze/);
 });

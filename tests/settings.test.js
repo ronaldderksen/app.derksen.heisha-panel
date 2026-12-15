@@ -1,5 +1,6 @@
 'use strict';
 
+const translate = require('./translate');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -38,7 +39,7 @@ async function settingsPage(unused, options = {}) {
     Option: class { constructor(text, value) { this.text = text; this.value = value; } },
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../settings/settings.js'), 'utf8'), context);
-  context.onHomeyReady({ ready() {}, api(method, path, body, callback) {
+  context.onHomeyReady({ __: translate(options.language || 'en'), ready() {}, api(method, path, body, callback) {
     if (method === 'GET') callback(null, configuration);
     else { writes.push(body); callback(null, { success: true }); }
   } });
@@ -129,4 +130,27 @@ test('the broker dropdown restores TLS, switches protocol and rejects an empty a
   await elements.configuration.emit('submit');
   assert.equal(writes.length, 2);
   assert.match(elements.status.textContent, /MQTT broker address/);
+});
+
+test('Dutch sensor choices, broker status and validation messages', async () => {
+  const { elements } = await settingsPage(undefined, { language: 'nl' });
+  assert.equal(elements.zone.options[0].text, 'Alle zones');
+  assert.equal(elements.sensor.options[1].text, 'Geen sensor');
+  assert.match(elements['mqtt-status'].textContent, /Niet ingesteld/);
+  elements['mqtt-url'].value = '';
+  await elements.configuration.emit('submit');
+  assert.match(elements.status.textContent, /Voer het adres/);
+});
+
+test('both locales cover the static settings labels and have matching keys', () => {
+  const en = require('../locales/en.json');
+  const nl = require('../locales/nl.json');
+  for (const section of Object.keys(en)) {
+    assert.deepEqual(Object.keys(en[section]).sort(), Object.keys(nl[section]).sort());
+  }
+  const html = fs.readFileSync(require.resolve('../settings/index.html'), 'utf8');
+  for (const [, key] of html.matchAll(/data-i18n="([^"]+)"/g)) {
+    assert.ok(translate('nl')(key));
+    assert.ok(translate('en')(key));
+  }
 });

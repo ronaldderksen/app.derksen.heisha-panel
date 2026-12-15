@@ -3,3 +3,6 @@
 node_modules/
 .homeybuild/
 tests/
+
+README.md
+STORE.md

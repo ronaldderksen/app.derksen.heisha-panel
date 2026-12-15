@@ -21,10 +21,7 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
         this.logAction(`Added capability: ${capability}`);
       }
     }
-    await this.setCapabilityOptions('measure_temperature.room', {
-      title: { en: 'Room temperature' },
-      preventInsights: true,
-    });
+    await this.setCapabilityOptions('measure_temperature.room', this.driver.manifest.capabilitiesOptions['measure_temperature.room']);
     if (this.getCapabilityValue('target_temperature') == null) {
       await this.setCapabilityValue('target_temperature', 20);
       this.logAction('Initialized target temperature: 20 °C');
@@ -90,16 +87,16 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
   }
 
   async configure(sensorId) {
-    if (typeof sensorId !== 'string') throw new Error('Invalid sensor selection.');
+    if (typeof sensorId !== 'string') throw new Error(this.homey.__('device.invalid'));
     let name = 'none';
     if (sensorId) {
       const api = await this.homey.app.getDevicesApi();
       const sensor = await api.getDevice({ id: sensorId, $cache: false, $updateCache: false });
-      if (!isTemperatureSensor(sensor)) throw new Error('Choose a device with a temperature sensor.');
+      if (!isTemperatureSensor(sensor)) throw new Error(this.homey.__('device.choose'));
       name = sensor.name || sensorId;
     }
     const changed = await this.enqueue(async () => {
-      if (this.stopped) throw new Error('The panel is stopping. Try again after restarting the app.');
+      if (this.stopped) throw new Error(this.homey.__('device.stopping'));
       await this.setStoreValue('temperature_sensor_id', sensorId);
       if (this.sensorId === sensorId) return false;
       this.generation++;
@@ -118,8 +115,8 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
         if (!this.sensorId) {
           this.detachSensor();
           await this.updateMeasuredTemperature(null);
-          await this.setCapabilityValue('temperature_sensor_name', 'Not selected');
-          await this.updateWarning('Select a room temperature sensor in the Heisha Panel app settings.');
+          await this.setCapabilityValue('temperature_sensor_name', this.homey.__('device.notSelected'));
+          await this.updateWarning(this.homey.__('device.select'));
           return;
         }
         const api = await this.homey.app.getDevicesApi();
@@ -127,7 +124,7 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
         if (generation !== this.generation || this.stopped) return;
         await this.setCapabilityValue('temperature_sensor_name', sensor.name);
         if (!isTemperatureSensor(sensor) || sensor.available === false || sensor.ready === false) {
-          throw new Error('The selected temperature sensor is unavailable.');
+          throw new Error(this.homey.__('device.unavailable'));
         }
         const capability = sensor.capabilitiesObj?.measure_temperature;
         this.sensorUnits = capability?.units;
@@ -158,7 +155,7 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
         if (generation !== this.generation || this.stopped) return;
         this.detachSensor();
         await this.updateMeasuredTemperature(null);
-        await this.updateWarning('Room temperature sensor unavailable. Check the sensor or choose another in the Heisha Panel app settings.');
+        await this.updateWarning(this.homey.__('device.check'));
         this.logFailure('Reading room temperature:', err);
       }
     });
@@ -168,7 +165,7 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
     const temperature = temperatureInCelsius(value, units);
     await this.updateMeasuredTemperature(temperature);
     if (temperature === null) {
-      await this.updateWarning('The selected sensor has no valid temperature reading.');
+      await this.updateWarning(this.homey.__('device.invalidReading'));
     } else {
       await this.updateWarning(null);
     }

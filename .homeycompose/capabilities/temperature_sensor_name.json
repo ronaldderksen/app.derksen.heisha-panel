@@ -1,7 +1,8 @@
 {
   "type": "string",
   "title": {
-    "en": "Room temperature sensor"
+    "en": "Room temperature sensor",
+    "nl": "Kamertemperatuursensor"
   },
   "getable": true,
   "setable": false,

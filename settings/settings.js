@@ -1,6 +1,7 @@
 'use strict';
 
 function onHomeyReady(Homey) {
+  const t = key => Homey.__('settings.' + key);
   const get = id => document.getElementById(id);
   const panel = get('panel');
   const status = get('status');
@@ -33,10 +34,10 @@ function onHomeyReady(Homey) {
     get('mqtt-prefix').value = settings.prefix ?? 'panasonic_heat_pump';
     get('mqtt-user').value = settings.username || '';
     get('mqtt-password').value = '';
-    get('mqtt-password').placeholder = settings.hasPassword ? 'Saved ••••••••' : '';
+    get('mqtt-password').placeholder = settings.hasPassword ? t('savedPassword') : '';
     get('mqtt-clear').checked = false;
     get('mqtt-clear-label').hidden = !settings.hasPassword;
-    get('mqtt-status').textContent = 'MQTT: ' + (settings.status || 'Not configured') + '. Press Refresh devices to update.';
+    get('mqtt-status').textContent = 'MQTT: ' + (settings.status || Homey.__('broker.unconfigured')) + '. ' + t('refreshHint');
   }
 
   function setBusy(value) {
@@ -51,28 +52,28 @@ function onHomeyReady(Homey) {
     const devices = configuration.sensors;
     const visible = devices.filter(device => !sensor.zone.value
       || (sensor.zone.value === '__unassigned__' ? !device.zoneId : device.zoneId === sensor.zone.value));
-    const placeholder = new Option('Choose a device', '__choose__');
+    const placeholder = new Option(t('choose'), '__choose__');
     placeholder.disabled = true;
-    sensor.device.replaceChildren(placeholder, new Option('No sensor', ''));
+    sensor.device.replaceChildren(placeholder, new Option(t('none'), ''));
     for (const device of visible) {
-      const label = device.name + ' (' + device.id.slice(-6) + ')' + (device.available ? '' : ' — unavailable');
+      const label = device.name + ' (' + device.id.slice(-6) + ')' + (device.available ? '' : t('offline'));
       sensor.device.add(new Option(label, device.id));
     }
     if (!sensor.zone.value && candidate && !devices.some(device => device.id === candidate)) {
-      sensor.device.add(new Option('Previously selected device — missing', candidate));
+      sensor.device.add(new Option(t('missing'), candidate));
     }
     sensor.device.value = Array.from(sensor.device.options).some(option => option.value === candidate) ? candidate : '__choose__';
-    if (!visible.length) status.textContent = 'No matching devices in this zone. Choose another zone or All zones.';
-    else if (sensor.device.value === '__choose__') status.textContent = 'Choose a device in this zone, then press Save.';
+    if (!visible.length) status.textContent = t('emptyZone');
+    else if (sensor.device.value === '__choose__') status.textContent = t('chooseInZone');
     updateSave();
   }
 
   function populatePicker(candidate) {
     const devices = configuration.sensors;
     const source = devices.find(device => device.id === candidate);
-    sensor.zone.replaceChildren(new Option('All zones', ''));
+    sensor.zone.replaceChildren(new Option(t('allZones'), ''));
     for (const item of configuration.zones) sensor.zone.add(new Option(item.name, item.id));
-    if (devices.some(device => !device.zoneId)) sensor.zone.add(new Option('No zone', '__unassigned__'));
+    if (devices.some(device => !device.zoneId)) sensor.zone.add(new Option(t('noZone'), '__unassigned__'));
     const preferred = source?.zoneId ?? '';
     sensor.zone.value = Array.from(sensor.zone.options).some(option => option.value === preferred) ? preferred : '';
     populateDevices(candidate);
@@ -82,14 +83,14 @@ function onHomeyReady(Homey) {
     const selected = selectedPanel();
     status.textContent = '';
     populatePicker(selected?.sensorId || '');
-    if (!selected) status.textContent = 'Add a Heisha Panel device in Homey first, then refresh this page.';
+    if (!selected) status.textContent = t('addPanel');
     setBusy(false);
   }
 
   async function load() {
     const previous = panel.value;
     setBusy(true);
-    status.textContent = 'Loading panels, zones and devices…';
+    status.textContent = t('loading');
     try {
       configuration = await api('GET', '/configuration', null);
       showBroker(configuration.mqtt);
@@ -98,7 +99,7 @@ function onHomeyReady(Homey) {
       if (configuration.panels.some(device => device.id === previous)) panel.value = previous;
       showSelectedPanel();
     } catch (err) {
-      status.textContent = 'Could not load devices: ' + (err.message || String(err)) + '. Press Refresh devices to retry.';
+      status.textContent = [t('loadError'), err.message || String(err), t('retry')].join(' ');
       busy = false;
       reload.disabled = false;
     }
@@ -111,7 +112,7 @@ function onHomeyReady(Homey) {
   });
   sensor.device.addEventListener('change', () => {
     updateSave();
-    status.textContent = 'Press Save to apply these settings.';
+    status.textContent = t('apply');
   });
   reload.addEventListener('click', load);
   get('configuration').addEventListener('submit', async event => {
@@ -121,7 +122,7 @@ function onHomeyReady(Homey) {
     const body = selected ? { panelId: selected.id, sensorId: sensor.device.value } : {};
     const address = get('mqtt-url').value.trim();
     if (!address) {
-      status.textContent = 'Enter the MQTT broker address.';
+      status.textContent = t('required');
       return;
     }
     body.mqtt = {
@@ -132,14 +133,14 @@ function onHomeyReady(Homey) {
     if (get('mqtt-clear').checked) body.mqtt.password = '';
     else if (get('mqtt-password').value) body.mqtt.password = get('mqtt-password').value;
     setBusy(true);
-    status.textContent = 'Saving…';
+    status.textContent = t('saving');
     try {
       const result = await api('PUT', '/configuration', body);
       showBroker(result.mqtt);
       if (selected) selected.sensorId = body.sensorId;
-      status.textContent = 'Settings saved.';
+      status.textContent = t('saved');
     } catch (err) {
-      status.textContent = 'Could not save: ' + (err.message || String(err));
+      status.textContent = t('saveError') + ' ' + (err.message || String(err));
     } finally {
       setBusy(false);
     }

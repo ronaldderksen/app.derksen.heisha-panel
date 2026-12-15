@@ -21,7 +21,8 @@
   "capabilitiesOptions": {
     "measure_temperature.room": {
       "title": {
-        "en": "Room temperature"
+        "en": "Room temperature",
+        "nl": "Kamertemperatuur"
       },
       "preventInsights": true
     },

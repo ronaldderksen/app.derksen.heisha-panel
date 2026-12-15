@@ -7,10 +7,10 @@ const { brokerSettings } = require('./lib/mqtt');
 function prepareBroker(homey, input) {
   const previous = homey.settings.get('mqtt');
   if (input === undefined) {
-    if (!previous?.url) throw new Error('An MQTT broker address is required.');
+    if (!previous?.url) throw new Error(homey.__('broker.required'));
     return null;
   }
-  const next = brokerSettings(input, previous);
+  const next = brokerSettings(input, previous, key => homey.__(key));
   if (next.url === previous?.url && next.username === previous.username && next.password === previous.password
     && next.prefix === (previous.prefix ?? DEFAULT_PREFIX)) return null;
   return next;
@@ -31,7 +31,7 @@ function publicBroker(homey) {
     prefix: settings?.prefix ?? DEFAULT_PREFIX,
     username: settings?.username || '',
     hasPassword: Boolean(settings?.password),
-    status: homey.app.mqtt?.status || 'Not configured',
+    status: homey.__(homey.app.mqtt?.status || 'broker.unconfigured'),
   };
 }
 
@@ -63,11 +63,11 @@ module.exports = {
       return saveBroker(homey, prepareBroker(homey, body.mqtt));
     }
     if (!body || typeof body.panelId !== 'string' || typeof body.sensorId !== 'string') {
-      throw new Error('Invalid panel or sensor selection.');
+      throw new Error(homey.__('device.invalidPanel'));
     }
     const device = homey.drivers.getDriver('heisha-panel').getDevices()
       .find(panel => panel.getData().id === body.panelId);
-    if (!device) throw new Error('This panel no longer exists. Reload the settings.');
+    if (!device) throw new Error(homey.__('device.deleted'));
     const broker = prepareBroker(homey, body.mqtt);
     await device.configure(body.sensorId);
     return saveBroker(homey, broker);
@@ -75,11 +75,11 @@ module.exports = {
 
   async setTemperatureSensor({ homey, body }) {
     if (!body || typeof body.panelId !== 'string' || typeof body.sensorId !== 'string') {
-      throw new Error('Invalid panel or sensor selection.');
+      throw new Error(homey.__('device.invalidPanel'));
     }
     const device = homey.drivers.getDriver('heisha-panel').getDevices()
       .find(panel => panel.getData().id === body.panelId);
-    if (!device) throw new Error('This panel no longer exists. Reload the settings.');
+    if (!device) throw new Error(homey.__('device.deleted'));
     prepareBroker(homey);
     await device.selectTemperatureSensor(body.sensorId);
     return { success: true };

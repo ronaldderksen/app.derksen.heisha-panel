@@ -13,8 +13,8 @@
     "nl": "Heisha Panel"
   },
   "description": {
-    "en": "Share room temperatures and setpoints via MQTT and monitor your Panasonic heat pump with HeishaMon",
-    "nl": "Deel kamertemperaturen en streefwaarden via MQTT en volg je Panasonic-warmtepomp met HeishaMon"
+    "en": "Keep your room sensor and touchscreen in sync",
+    "nl": "Houd je kamersensor en touchscreen synchroon"
   },
   "category": [
     "climate"
@@ -46,6 +46,8 @@
       "path": "/configuration"
     }
   },
+  "homepage": "https://heishapanel.net/",
+  "support": "mailto:ronald@derksen-it.nl",
   "flow": {
     "triggers": [
       {
@@ -100,7 +102,8 @@
       "capabilitiesOptions": {
         "measure_temperature.room": {
           "title": {
-            "en": "Room temperature"
+            "en": "Room temperature",
+            "nl": "Kamertemperatuur"
           },
           "preventInsights": true
         },
@@ -220,7 +223,8 @@
     "temperature_sensor_name": {
       "type": "string",
       "title": {
-        "en": "Room temperature sensor"
+        "en": "Room temperature sensor",
+        "nl": "Kamertemperatuursensor"
       },
       "getable": true,
       "setable": false,

@@ -5,68 +5,68 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <script src="/homey.js" data-origin="settings"></script>
     <link rel="stylesheet" href="settings.css">
-    <title>Heisha Panel settings</title>
+    <title data-i18n="settings.title">Heisha Panel settings</title>
   </head>
   <body class="panel-settings">
     <header class="homey-header">
       <h1 class="homey-title">Heisha Panel</h1>
-      <p class="homey-subtitle">Configure MQTT and the room temperature sensor.</p>
-      <button class="homey-button-secondary" id="reload" type="button">Refresh devices</button>
+      <p class="homey-subtitle" data-i18n="settings.intro">Configure MQTT and the room temperature sensor.</p>
+      <button class="homey-button-secondary" id="reload" type="button" data-i18n="settings.refresh">Refresh devices</button>
     </header>
     <form id="configuration" class="homey-form settings-form">
       <fieldset class="homey-form-fieldset settings-section" id="mqtt-fields" disabled>
-        <legend class="homey-form-legend">MQTT broker</legend>
-        <p class="section-description">All panels share this broker. MQTT topics use the Homey device name in lowercase, with spaces replaced by underscores. A device named Heisha Panel publishes under <code>sensors/heisha_panel/</code>.</p>
-        <p class="section-description"><strong>If you rename the device in Homey,</strong> select the new topics on the panel itself under Settings → Room temperature sensor and Settings → Room target topic.</p>
+        <legend class="homey-form-legend" data-i18n="settings.broker">MQTT broker</legend>
+        <p class="section-description" data-i18n="settings.topics">All panels share one broker. Topics use the lowercase device name with underscores for spaces. For example, Heisha Panel uses sensors/heisha_panel/.</p>
+        <p class="section-description" data-i18n="settings.rename">If you rename the device in Homey, select the new topics on the panel itself under Settings → Room temperature sensor and Settings → Room target topic.</p>
         <div class="field-pair device-pair">
           <div class="homey-form-group">
-            <label class="homey-form-label" for="mqtt-protocol">Protocol</label>
+            <label class="homey-form-label" for="mqtt-protocol" data-i18n="settings.protocol">Protocol</label>
             <select class="homey-form-select" id="mqtt-protocol">
               <option value="mqtt://">MQTT (mqtt://)</option>
               <option value="mqtts://">MQTTS (mqtts://, TLS)</option>
             </select>
           </div>
           <div class="homey-form-group">
-            <label class="homey-form-label" for="mqtt-url">Broker address (required)</label>
+            <label class="homey-form-label" for="mqtt-url" data-i18n="settings.address">Broker address (required)</label>
             <input class="homey-form-input" id="mqtt-url" type="text" required autocapitalize="none" spellcheck="false" placeholder="192.168.1.10:1883">
           </div>
         </div>
         <div class="field-pair device-pair">
           <div class="homey-form-group">
-            <label class="homey-form-label" for="mqtt-user">Username (optional)</label>
+            <label class="homey-form-label" for="mqtt-user" data-i18n="settings.username">Username (optional)</label>
             <input class="homey-form-input" id="mqtt-user" autocomplete="username" autocapitalize="none">
           </div>
           <div class="homey-form-group">
-            <label class="homey-form-label" for="mqtt-password">Password (optional)</label>
+            <label class="homey-form-label" for="mqtt-password" data-i18n="settings.password">Password (optional)</label>
             <input class="homey-form-input" id="mqtt-password" type="password" autocomplete="new-password">
           </div>
         </div>
-        <label id="mqtt-clear-label" hidden><input type="checkbox" id="mqtt-clear"> Remove saved password</label>
-        <p class="section-description">Re-enter the password when changing the protocol, address or username. Select MQTTS for an encrypted connection.</p>
-        <label class="homey-form-label" for="mqtt-prefix">HeishaMon topic prefix</label>
+        <label id="mqtt-clear-label" hidden><input type="checkbox" id="mqtt-clear"> <span data-i18n="settings.clear">Remove saved password</span></label>
+        <p class="section-description" data-i18n="settings.credentials">Re-enter the password when changing the protocol, address or username. Select MQTTS for an encrypted connection.</p>
+        <label class="homey-form-label" for="mqtt-prefix" data-i18n="settings.prefix">HeishaMon topic prefix</label>
         <input class="homey-form-input" id="mqtt-prefix" type="text" required maxlength="96" autocapitalize="none" spellcheck="false" placeholder="panasonic_heat_pump">
-        <p class="section-description">All panels show readings from this heat pump. Enter the part before /main/.</p>
+        <p class="section-description" data-i18n="settings.shared">All panels show readings from this heat pump. Enter the part before /main/.</p>
         <p id="mqtt-status" class="settings-status" role="status"></p>
       </fieldset>
 
       <fieldset class="homey-form-fieldset settings-section">
         <legend class="homey-form-legend">Heisha Panel</legend>
-        <p class="section-description">Settings for the selected panel.</p>
+        <p class="section-description" data-i18n="settings.selection">Settings for the selected panel.</p>
         <div class="homey-form-group">
-          <label class="homey-form-label" for="panel">Panel</label>
+          <label class="homey-form-label" for="panel" data-i18n="settings.panel">Panel</label>
           <select class="homey-form-select" id="panel" disabled></select>
         </div>
       </fieldset>
 
       <fieldset class="homey-form-fieldset settings-section">
-        <legend class="homey-form-legend">Room temperature</legend>
+        <legend class="homey-form-legend" data-i18n="settings.room">Room temperature</legend>
         <div class="field-pair device-pair">
           <div class="homey-form-group">
-            <label class="homey-form-label" for="zone">Sensor zone</label>
+            <label class="homey-form-label" for="zone" data-i18n="settings.zone">Sensor zone</label>
             <select class="homey-form-select" id="zone" disabled></select>
           </div>
           <div class="homey-form-group">
-            <label class="homey-form-label" for="sensor">Room temperature sensor</label>
+            <label class="homey-form-label" for="sensor" data-i18n="settings.sensor">Room temperature sensor</label>
             <select class="homey-form-select" id="sensor" disabled></select>
           </div>
         </div>
@@ -74,8 +74,8 @@
 
       <div class="settings-actions">
         <div class="settings-actions-content">
-          <p id="status" class="settings-status" role="status" aria-live="polite">Loading panels and sensors…</p>
-          <button class="homey-button-primary-full" id="save" type="submit" disabled>Save all settings</button>
+          <p id="status" class="settings-status" role="status" aria-live="polite" data-i18n="settings.initial">Loading panels and sensors…</p>
+          <button class="homey-button-primary-full" id="save" type="submit" disabled data-i18n="settings.save">Save all settings</button>
         </div>
       </div>
     </form>

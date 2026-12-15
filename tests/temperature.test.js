@@ -1,5 +1,6 @@
 'use strict';
 
+const translate = require('./translate');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -20,6 +21,7 @@ function fixture() {
       this.capabilities = new Set(['target_temperature']);
       this.store = {};
       this.homey = {
+        __: translate('en'),
         settings: { get: () => null },
         app: { mqtt: new (require('../lib/mqtt').TemperaturePublisher)(), getDevicesApi: async () => (this.devicesApi ||= { getDevice: async ({ id }) => {
           if (!sensors.has(id)) throw new Error('Missing sensor');
