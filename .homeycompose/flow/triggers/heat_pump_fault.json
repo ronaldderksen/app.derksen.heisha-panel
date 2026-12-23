@@ -1,0 +1,24 @@
+{
+  "title": {
+    "en": "A new heat pump fault occurred",
+    "nl": "Er is een nieuwe warmtepompstoring"
+  },
+  "args": [
+    {
+      "type": "device",
+      "name": "device",
+      "filter": "driver_id=heisha-panel"
+    }
+  ],
+  "tokens": [
+    {
+      "name": "fault_code",
+      "type": "string",
+      "title": {
+        "en": "Fault code",
+        "nl": "Storingscode"
+      },
+      "example": "H62"
+    }
+  ]
+}

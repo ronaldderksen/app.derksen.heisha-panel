@@ -1,0 +1,13 @@
+{
+  "title": {
+    "en": "The heat pump is !{{defrosting|not defrosting}}",
+    "nl": "De warmtepomp is !{{aan het ontdooien|niet aan het ontdooien}}"
+  },
+  "args": [
+    {
+      "type": "device",
+      "name": "device",
+      "filter": "driver_id=heisha-panel"
+    }
+  ]
+}

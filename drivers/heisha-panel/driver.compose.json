@@ -4,11 +4,16 @@
     "nl": "Heisha Panel"
   },
   "class": "thermostat",
+  "platforms": [
+    "local"
+  ],
+  "connectivity": [
+    "lan"
+  ],
   "capabilities": [
     "target_temperature",
     "measure_temperature",
     "measure_temperature.room",
-    "temperature_sensor_name",
     "measure_temperature.supply",
     "measure_temperature.return",
     "measure_water_delta",
@@ -16,7 +21,18 @@
     "measure_temperature.tank",
     "measure_water_flow",
     "measure_water_pressure",
-    "measure_compressor_frequency"
+    "measure_compressor_frequency",
+    "alarm_connectivity",
+    "alarm_connectivity.heishamon",
+    "alarm_pump_device",
+    "fault_code",
+    "measure_power",
+    "alarm_running",
+    "alarm_running.defrost",
+    "measure_thermal_power",
+    "measure_cop",
+    "heat_pump_activity",
+    "three_way_valve"
   ],
   "capabilitiesOptions": {
     "measure_temperature.room": {
@@ -59,6 +75,42 @@
         "nl": "Boilertemperatuur"
       },
       "decimals": 2
+    },
+    "alarm_connectivity": {
+      "title": {
+        "en": "Heisha Panel offline",
+        "nl": "Heisha Panel offline"
+      }
+    },
+    "alarm_connectivity.heishamon": {
+      "title": {
+        "en": "HeishaMon offline",
+        "nl": "HeishaMon offline"
+      }
+    },
+    "alarm_pump_device": {
+      "title": {
+        "en": "Heat pump fault",
+        "nl": "Warmtepompstoring"
+      }
+    },
+    "measure_power": {
+      "title": {
+        "en": "Electrical input",
+        "nl": "Elektrisch vermogen"
+      }
+    },
+    "alarm_running": {
+      "title": {
+        "en": "Compressor running",
+        "nl": "Compressor actief"
+      }
+    },
+    "alarm_running.defrost": {
+      "title": {
+        "en": "Defrosting",
+        "nl": "Ontdooien"
+      }
     }
   },
   "images": {
@@ -78,5 +130,8 @@
       "id": "add_devices",
       "template": "add_devices"
     }
-  ]
+  ],
+  "energy": {
+    "excludedByDefault": true
+  }
 }

@@ -5,13 +5,9 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const helpers = require('../lib/temperature');
 
 function fixture() {
-  let now = Date.now();
-  const sensors = new Map();
   const timers = new Map();
-  const writes = [];
   const logs = [];
   const errors = [];
   class Device {
@@ -20,18 +16,14 @@ function fixture() {
       this.values = { target_temperature: 22.5 };
       this.capabilities = new Set(['target_temperature']);
       this.store = {};
+      this.events = [];
       this.homey = {
+        flow: { getDeviceTriggerCard: id => ({
+          trigger: async (device, tokens) => device.events.push([id, tokens.fault_code]),
+        }) },
         __: translate('en'),
         settings: { get: () => null },
-        app: { mqtt: new (require('../lib/mqtt').TemperaturePublisher)(), getDevicesApi: async () => (this.devicesApi ||= { getDevice: async ({ id }) => {
-          if (!sensors.has(id)) throw new Error('Missing sensor');
-          return sensors.get(id);
-        }, setCapabilityValue: async ({ deviceId, capabilityId = 'onoff', value }) => {
-          const output = sensors.get(deviceId);
-          if (output.failWrites) throw new Error('Output write failed');
-          writes.push({ deviceId, value, ...(capabilityId === 'onoff' ? {} : { capabilityId }) });
-          output.capabilitiesObj[capabilityId].value = value;
-        } }) },
+        app: { mqtt: new (require('../lib/mqtt').TemperaturePublisher)() },
         setTimeout: fn => { const id = {}; timers.set(id, fn); return id; },
         clearTimeout: id => timers.delete(id),
       };
@@ -57,140 +49,68 @@ function fixture() {
     error(message) { errors.push(message); }
   }
   const context = {
-    Date: class extends Date { static now() { return now; } },
     process: {
       stdout: { write: line => logs.push(line.replace(/\n$/, '')) },
       stderr: { write: line => errors.push(line.replace(/\n$/, '')) },
     },
     module: { exports: {} },
-    require: id => id === 'homey' ? { Device } : helpers,
+    require: id => id === 'homey' ? { Device } : require(id),
   };
   vm.runInNewContext(fs.readFileSync(require.resolve('../drivers/heisha-panel/device'), 'utf8'), context);
-  function sensor(id, value, units = '°C') {
-    const result = {
-      id, name: id, available: true, capabilities: ['measure_temperature'],
-      capabilitiesObj: { measure_temperature: { value, units } },
-      subscriptions: [],
-      makeCapabilityInstance(capability, listener) {
-        const subscription = {
-          listener, destroyed: false,
-          once(event, callback) { if (event === 'destroy') this.onDestroy = callback; },
-          destroy() {
-            if (this.destroyed) return;
-            this.destroyed = true;
-            this.onDestroy?.();
-          },
-        };
-        this.subscriptions.push(subscription);
-        return subscription;
-      },
-    };
-    sensors.set(id, result);
-    return result;
-  }
-  function heater(id, onoff = false) {
-    const output = { id, name: id, class: 'heater', capabilities: ['onoff'], capabilitiesObj: { onoff: { value: onoff, type: 'boolean', setable: true } } };
-    sensors.set(id, output);
-    return output;
-  }
-  return { device: new context.module.exports(), sensor, sensors, timers, heater, writes, logs, errors, setTime: value => { now = value; } };
+  return { device: new context.module.exports(), timers, logs, errors };
 }
 
-async function selectAndRefresh(device, sensorId) {
-  await device.selectTemperatureSensor(sensorId);
-  await device.refreshTemperature();
-}
-
-test('validates readings without converting missing values to zero', () => {
-  for (const value of [null, undefined, '20', NaN, Infinity]) {
-    assert.equal(helpers.temperatureInCelsius(value), null);
-  }
-  assert.equal(helpers.temperatureInCelsius(0), 0);
-  assert.equal(helpers.temperatureInCelsius(68, '°F'), 20);
-  assert.equal(helpers.isTemperatureSensor({ driverId: 'homey:app:app.derksen.heisha-panel:heisha-panel', capabilities: ['measure_temperature'] }), false);
-});
-
-test('initializes panel capabilities and preserves target temperature', async () => {
+test('migrates the old sensor selection without changing the thermostat target', async () => {
   const { device } = fixture();
+  device.capabilities.add('temperature_sensor_name');
+  device.store.temperature_sensor_id = 'old';
   await device.onInit();
+  assert.equal(device.hasCapability('temperature_sensor_name'), false);
+  assert.equal(device.store.temperature_sensor_id, undefined);
   assert.equal(device.values.target_temperature, 22.5);
-  assert.equal(device.hasCapability('measure_temperature'), true);
-  assert.equal(device.hasCapability('temperature_sensor_name'), true);
   assert.equal(device.values.measure_temperature, null);
-  assert.equal(device.values.temperature_sensor_name, 'Not selected');
-  await device.onUninit();
-});
-
-test('mirrors snapshots and live updates, and ignores previous sensor events', async () => {
-  const { device, sensor, timers } = fixture();
-  const first = sensor('Living room', 18);
-  sensor('Bedroom', 68, '°F');
-  await device.onInit();
-  await selectAndRefresh(device, 'Living room');
-  assert.equal(device.values.measure_temperature, 18);
-  const old = first.subscriptions[0];
-  old.listener(0);
-  await device.work;
-  assert.equal(device.values.measure_temperature, 0);
-  await selectAndRefresh(device, 'Bedroom');
-  old.listener(99);
-  await device.work;
-  assert.equal(device.values.measure_temperature, 20);
-  assert.equal(device.values.temperature_sensor_name, 'Bedroom');
-  assert.equal(old.destroyed, true);
-  await device.onUninit();
-  assert.equal(timers.size, 0);
-});
-
-test('reselecting the same sensor retains working live updates', async () => {
-  const { device, sensor } = fixture();
-  const source = sensor('Room', 18);
-  await device.onInit();
-  await selectAndRefresh(device, 'Room');
-  await selectAndRefresh(device, 'Room');
-  source.subscriptions.at(-1).listener(21);
-  await device.work;
-  assert.equal(device.values.measure_temperature, 21);
-  await device.onUninit();
-});
-
-test('clears invalid, unavailable and deleted sensor readings, then recovers', async () => {
-  const { device, sensor, sensors } = fixture();
-  const source = sensor('Room', 18);
-  await device.onInit();
-  await selectAndRefresh(device, 'Room');
-  source.subscriptions.at(-1).listener(null);
-  await device.work;
-  assert.equal(device.values.measure_temperature, null);
-  assert.ok(device.warning);
-  source.available = false;
-  await device.refreshTemperature();
-  assert.equal(device.values.measure_temperature, null);
-  source.available = true;
-  source.capabilitiesObj.measure_temperature.value = 19;
-  await device.refreshTemperature();
-  assert.equal(device.values.measure_temperature, 19);
+  assert.deepEqual(Object.keys(device.listeners), ['target_temperature']);
   assert.equal(device.warning, null);
-  sensors.delete('Room');
-  await device.refreshTemperature();
-  assert.equal(device.values.measure_temperature, null);
-  assert.ok(device.warning);
-  await selectAndRefresh(device, '');
-  assert.equal(device.store.temperature_sensor_id, '');
-  assert.equal(device.values.temperature_sensor_name, 'Not selected');
+  await assert.rejects(device.shareTemperature(20), /broker/);
   await device.onUninit();
 });
 
-
-test('restores a stored sensor on restart and initializes a new setpoint', async () => {
-  const { device, sensor } = fixture();
-  sensor('Room', 19.5);
-  device.store.temperature_sensor_id = 'Room';
-  device.values.target_temperature = null;
+test('native Flow actions keep a valid reading for hours and across restarts until stopped', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { device } = fixture();
+  const context = { module: {}, require: id => id === 'homey' ? { Driver: class {} } : require(id) };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../drivers/heisha-panel/driver'), 'utf8'), context);
+  const driver = new context.module.exports();
+  const actions = {};
+  driver.homey = { flow: {
+    getActionCard: id => ({ registerRunListener: run => { actions[id] = run; } }),
+    getConditionCard: () => ({ registerRunListener() {} }),
+  } };
+  await driver.onInit();
+  const mqtt = device.homey.app.mqtt;
+  const sent = [];
+  mqtt.client = { connected: true, subscribe() {}, publish(topic, payload) { sent.push([topic, payload]); }, end() {} };
+  t.after(() => mqtt.close());
+  device.homey.setTimeout = setTimeout;
+  device.homey.clearTimeout = clearTimeout;
   await device.onInit();
-  assert.equal(device.values.target_temperature, 20);
-  assert.equal(device.values.measure_temperature, 19.5);
-  assert.equal(device.values.temperature_sensor_name, 'Room');
+  const share = temperature => actions.share_temperature({ device, temperature });
+  const room = 'sensors/living_room_panel/temperature';
+  assert.deepEqual(sent.splice(0), [[room, '']]);
+  for (const invalid of [-51, 61, Infinity, NaN, null, '20']) await assert.rejects(share(invalid));
+  assert.equal(await share(0), true);
+  for (let i = 0; i < 24; i++) t.mock.timers.tick(300000);
+  assert.deepEqual(sent.splice(0), Array(25).fill([room, '0']));
+  await share(21.3);
+  await device.onUninit();
+  assert.deepEqual(sent.splice(0), [[room, '21.3']]);
+  mqtt.cancelTimers();
+  await device.onInit();
+  assert.deepEqual(sent.splice(0), [[room, '21.3']]);
+  assert.equal(await actions.stop_sharing_temperature({ device }), true);
+  assert.equal(device.getStoreValue('shared_temperature'), undefined);
+  t.mock.timers.tick(900000);
+  assert.deepEqual(sent.splice(0), [[room, '']]);
   await device.onUninit();
 });
 
@@ -204,73 +124,6 @@ test('activity log uses only a timestamp, panel name and message without Homey l
   assert.ok([...logs, ...errors].every(line => !/\[(log|ManagerDrivers|Driver:|Device:)/.test(line)));
 });
 
-test('periodic fresh snapshots keep the same live sensor subscription without stop/start logs', async () => {
-  const { device, sensor, logs } = fixture();
-  const source = sensor('Room', 18);
-  const api = await device.homey.app.getDevicesApi();
-  const fetchDevice = api.getDevice;
-  api.getDevice = async options => {
-    const resource = await fetchDevice(options);
-    // Like homey-api getOne, a cache-bypassing request returns a fresh object.
-    return options.$cache === false ? { ...resource } : resource;
-  };
-  await device.onInit();
-  await selectAndRefresh(device, 'Room');
-  const active = source.subscriptions.at(-1);
-  source.capabilitiesObj.measure_temperature.value = 19;
-  await device.refreshTemperature();
-  await device.refreshTemperature();
-  assert.equal(device.values.measure_temperature, 19);
-  assert.equal(source.subscriptions.length, 1);
-  assert.equal(active.destroyed, false);
-  assert.equal(logs.filter(line => line.includes('Listening to room sensor:')).length, 1);
-  assert.equal(logs.filter(line => line.includes('Stopped listening')).length, 0);
-  active.listener(20);
-  await device.work;
-  assert.equal(device.values.measure_temperature, 20);
-  await device.onUninit();
-  assert.equal(active.destroyed, true);
-});
-
-test('a destroyed subscription is restored on the next refresh without accepting old callbacks', async () => {
-  const { device, sensor } = fixture();
-  const source = sensor('Room', 18);
-  await device.onInit();
-  await selectAndRefresh(device, 'Room');
-  const old = source.subscriptions.at(-1);
-  old.destroy();
-  await device.refreshTemperature();
-  assert.equal(source.subscriptions.length, 2);
-  old.listener(99);
-  await device.work;
-  assert.equal(device.values.measure_temperature, 18);
-  source.subscriptions.at(-1).listener(20);
-  await device.work;
-  assert.equal(device.values.measure_temperature, 20);
-  await device.onUninit();
-});
-
-test('replacing the API connection rebuilds the subscription once and ignores the old resource', async () => {
-  const { device, sensor } = fixture();
-  const original = sensor('Room', 18);
-  await device.onInit();
-  await selectAndRefresh(device, 'Room');
-  const previous = original.subscriptions.at(-1);
-  const replacement = sensor('Room', 21);
-  const api = await device.homey.app.getDevicesApi();
-  const newApi = { ...api };
-  device.homey.app.getDevicesApi = async () => newApi;
-  await device.refreshTemperature();
-  assert.equal(previous.destroyed, true);
-  assert.equal(device.values.measure_temperature, 21);
-  previous.listener(99);
-  await device.work;
-  assert.equal(device.values.measure_temperature, 21);
-  await device.refreshTemperature();
-  assert.equal(replacement.subscriptions.length, 1);
-  await device.onUninit();
-});
-
 test('clears stale outdoor temperature on startup', async () => {
   const { device } = fixture();
   device.capabilities.add('measure_temperature.outdoor');
@@ -282,23 +135,9 @@ test('clears stale outdoor temperature on startup', async () => {
 });
 
 
-test('restores the room sensor and keeps only the target writable without output commands', async () => {
-  const { device, sensor, writes } = fixture();
-  sensor('Room', 18);
-  device.store.temperature_sensor_id = 'Room';
-  await device.onInit();
-  assert.equal(device.values.measure_temperature, 18);
-  assert.equal(device.values.target_temperature, 22.5);
-  assert.deepEqual(Object.keys(device.listeners), ['target_temperature']);
-  await device.listeners.target_temperature(21);
-  await device.refreshTemperature();
-  assert.deepEqual(writes, []);
-  await device.onUninit();
-});
-
 test('MQTT retains the latest target and live room reading across reconnects', async () => {
   const { EventEmitter } = require('node:events');
-  const { device, sensor } = fixture();
+  const { device } = fixture();
   const messages = [];
   const client = Object.assign(new EventEmitter(), {
     connected: false,
@@ -314,9 +153,8 @@ test('MQTT retains the latest target and live room reading across reconnects', a
   publisher.connect = () => client;
   publisher.configure({ url: 'mqtt://localhost' });
   device.getName = () => 'Panel 1';
-  const source = sensor('Room', 68, '°F');
-  device.store.temperature_sensor_id = 'Room';
   await device.onInit();
+  await device.shareTemperature(20);
   assert.equal(messages.length, 0);
   client.connected = true;
   client.emit('connect');
@@ -324,9 +162,8 @@ test('MQTT retains the latest target and live room reading across reconnects', a
   const room = 'sensors/panel_1/temperature';
   assert.deepEqual(messages.splice(0), [[room, '20']]);
   client.emit('message', target, Buffer.from('22.5'), { retain: true });
-  await device.refreshTemperature();
   await device.listeners.target_temperature(21.5);
-  source.subscriptions[0].listener(77);
+  await device.shareTemperature(25);
   await device.work;
   assert.deepEqual(messages.splice(0), [[target, '21.5'], [room, '25']]);
   client.connected = false;
@@ -336,7 +173,7 @@ test('MQTT retains the latest target and live room reading across reconnects', a
   client.connected = true;
   client.emit('connect');
   assert.deepEqual(messages.splice(0), [[target, '20'], [room, '25']]);
-  source.subscriptions[0].listener(null);
+  await device.stopSharingTemperature();
   await device.work;
   assert.deepEqual(messages.splice(0), [[room, '']]);
   device.onRenamed('Kitchen');
@@ -449,4 +286,211 @@ test('only the full target_temperature topic updates Homey, without echo or stal
   await device.onDeleted();
   assert.ok(!subscriptions.has(next));
   publisher.close();
+});
+
+test('panel room temperature drives the thermostat independently of sensor sharing and pump status', async t => {
+  const { EventEmitter } = require('node:events');
+  const { device } = fixture();
+  const publisher = device.homey.app.mqtt;
+  const sent = [];
+  const subscriptions = new Set();
+  const client = Object.assign(new EventEmitter(), {
+    connected: true,
+    subscribe(topics, options, done) {
+      for (const topic of [topics].flat()) subscriptions.add(topic);
+      done(null, []);
+    },
+    publish(topic, payload) { sent.push([topic, payload]); },
+    end() {},
+  });
+  t.after(() => publisher.close());
+  publisher.connect = () => client;
+  publisher.configure({ url: 'mqtt://localhost', prefix: 'house/pump' });
+  client.emit('connect');
+  const topic = 'heisha_panel/house/pump/room_temperature';
+  assert.ok(subscriptions.has(topic));
+  client.emit('message', topic, Buffer.from('20.5'), { retain: true });
+  await device.onInit();
+  async function check(value) {
+    await device.work;
+    assert.equal(device.values.measure_temperature, value);
+    assert.equal(device.values['measure_temperature.room'], value);
+  }
+  await check(20.5);
+  sent.length = 0;
+  await device.shareTemperature(18);
+  client.emit('message', 'house/pump/LWT', 'Offline');
+  client.emit('message', 'heisha_panel/other/room_temperature', '23');
+  publisher.heishamon.expire(Date.now() + 360000);
+  await check(20.5);
+  for (const invalid of ['', 'NaN', '20 °C', '61', '-51']) {
+    client.emit('message', topic, invalid);
+    await check(null);
+    client.emit('message', topic, '0.0');
+    await check(0);
+  }
+  assert.deepEqual(sent, [['sensors/living_room_panel/temperature', '18']]);
+  client.connected = false;
+  client.emit('close');
+  await check(null);
+  await device.onUninit();
+});
+
+test('only live panel presence keeps the panel online and survives independent HeishaMon loss', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { device } = fixture();
+  const model = device.homey.app.mqtt.heishamon;
+  model.reset('house/pump');
+  await device.onInit();
+  const topic = 'heisha_panel/house/pump/presence';
+  const id = 'a'.repeat(32);
+  assert.ok(model.topics().includes(topic));
+  model.watchPresence();
+  t.mock.timers.tick(6000);
+  model.receive(topic, id, 0, true);
+  model.receive(topic, 'invalid');
+  t.mock.timers.tick(1000);
+  await device.work;
+  assert.equal(device.values.alarm_connectivity, true);
+  model.receive(topic, id);
+  model.receive('house/pump/LWT', 'Online');
+  model.receive('house/pump/LWT', 'Offline');
+  model.receive('house/pump/LWT', 'Offline');
+  t.mock.timers.tick(5000);
+  model.receive(topic, 'b'.repeat(32));
+  t.mock.timers.tick(6999);
+  await device.work;
+  assert.equal(device.values.alarm_connectivity, false);
+  assert.equal(device.values['alarm_connectivity.heishamon'], true);
+  model.receive('house/pump/LWT', 'Online');
+  t.mock.timers.tick(1);
+  await device.work;
+  assert.equal(device.values.alarm_connectivity, true);
+  assert.equal(device.values['alarm_connectivity.heishamon'], false);
+  assert.deepEqual(device.events.map(e => e[0]), ['heishamon_offline', 'heishamon_online']);
+  await device.onUninit();
+});
+
+test('fault changes deliver the code once and only live No error clears an incident', async () => {
+  const { device, errors } = fixture();
+  const model = device.homey.app.mqtt.heishamon;
+  const topic = 'panasonic_heat_pump/main/Error';
+  assert.ok(model.topics().includes(topic));
+  await device.onInit();
+  model.receive(topic, 'H62', 0, true);
+  await device.work;
+  assert.equal(device.values.alarm_pump_device, true);
+  assert.equal(device.values.fault_code, 'H62');
+  assert.match(device.warning, /H62/);
+  assert.deepEqual(device.events, []);
+  model.receive(topic, 'F9a');
+  model.receive(topic, 'F9A');
+  model.receive(topic, 'unknown');
+  model.disconnect();
+  model.receive(topic, 'No error', 1, true);
+  await device.work;
+  assert.equal(device.values.fault_code, 'F9A');
+  assert.equal(device.values.alarm_pump_device, true);
+  model.receive(topic, 'No error');
+  model.receive(topic, 'H62');
+  model.receive(topic, 'No error');
+  await device.work;
+  assert.equal(device.values.alarm_pump_device, false);
+  assert.equal(device.warning, null);
+  assert.deepEqual(device.events.filter(e => e[0] === 'heat_pump_fault'),
+    [['heat_pump_fault', 'F9A'], ['heat_pump_fault', 'H62']]);
+  assert.deepEqual(errors, []);
+  await device.onUninit();
+});
+
+test('Homey shows compressor activity, power, valve and COP and sends defrost transitions once', async () => {
+  const { device, errors } = fixture();
+  const model = device.homey.app.mqtt.heishamon;
+  await device.onInit();
+  const send = (name, value, replay = false) => model.receive('panasonic_heat_pump/main/' + name, String(value), 0, replay);
+  for (const [name, value] of Object.entries({
+    Heatpump_State: 1, Operating_Mode_State: 4, ThreeWay_Valve_State: 0,
+    Defrosting_State: 0, Compressor_Freq: 38, Heat_Power_Consumption: 1240, Heat_Power_Production: 5320,
+  })) send(name, value, true);
+  await device.work;
+  const v = device.values;
+  assert.equal(v.measure_power, 1240);
+  assert.equal(v.measure_thermal_power, 5320);
+  assert.equal(v.measure_cop, 4.29);
+  assert.equal(v.heat_pump_activity, 'heat');
+  assert.equal(v.alarm_running, true);
+  assert.equal(v.three_way_valve, 'space');
+  send('Defrosting_State', 1);
+  send('Defrosting_State', 1);
+  await device.work;
+  assert.equal(v.heat_pump_activity, 'defrost');
+  assert.equal(v.measure_cop, null);
+  send('Defrosting_State', 0);
+  send('ThreeWay_Valve_State', 1);
+  send('DHW_Power_Consumption', 1000);
+  send('DHW_Power_Production', 3000);
+  await device.work;
+  assert.equal(v.three_way_valve, 'dhw');
+  assert.equal(v.heat_pump_activity, 'dhw');
+  assert.equal(v.measure_cop, 3);
+  assert.deepEqual(device.events.map(e => e[0]), ['defrost_started', 'defrost_ended']);
+  send('Compressor_Freq', 0);
+  await device.work;
+  assert.equal(v.heat_pump_activity, 'idle');
+  assert.equal(v.measure_cop, null);
+  send('Heatpump_State', 0);
+  await device.work;
+  assert.equal(v.heat_pump_activity, 'off');
+  model.expire(360000);
+  await device.work;
+  for (const key of ['measure_power', 'measure_thermal_power', 'heat_pump_activity', 'alarm_running', 'alarm_running.defrost', 'three_way_valve']) {
+    assert.equal(v[key], null);
+  }
+  assert.deepEqual(errors, []);
+  await device.onUninit();
+});
+
+test('cooling uses matching power pairs, respects mode changes and never mixes extra and main', async () => {
+  const { device } = fixture();
+  const model = device.homey.app.mqtt.heishamon;
+  model.reset('custom');
+  await device.onInit();
+  const send = (name, value, time = 0) => {
+    const topic = 'custom/' + name;
+    assert.ok(model.topics().includes(topic));
+    model.receive(topic, String(value), time);
+  };
+  send('main/Operating_Mode_State', 0);
+  send('main/Heatpump_State', 1);
+  send('main/ThreeWay_Valve_State', 0);
+  send('main/Compressor_Freq', 40);
+  send('main/Defrosting_State', 0);
+  send('main/Cool_Power_Production', 5000);
+  send('main/Cool_Power_Consumption', 1000);
+  send('main/Operating_Mode_State', 8, 4000);
+  await device.work;
+  const v = device.values;
+  assert.equal(v.heat_pump_activity, 'cool');
+  assert.equal(v.measure_power, null);
+  send('main/Cool_Power_Production', 3000, 4100);
+  send('main/Cool_Power_Consumption', 1000, 4100);
+  await device.work;
+  assert.equal(v.measure_cop, 3);
+  send('extra/Cool_Power_Production_Extra', 4000, 4200);
+  await device.work;
+  assert.equal(v.measure_power, null);
+  assert.equal(v.measure_cop, null);
+  for (const watts of [0, -200, 1, 60001, 'NaN']) {
+    send('extra/Cool_Power_Consumption_Extra', watts, 4300);
+    await device.work;
+    assert.equal(v.measure_cop, null);
+  }
+  send('extra/Cool_Power_Consumption_Extra', 1000, 4500);
+  await device.work;
+  assert.equal(v.measure_cop, 4);
+  model.receive('custom/LWT', 'Offline');
+  await device.work;
+  assert.equal(v.measure_cop, null);
+  assert.equal(v.measure_power, null);
+  await device.onUninit();
 });

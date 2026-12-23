@@ -1,0 +1,55 @@
+{
+  "type": "enum",
+  "title": {
+    "en": "Heat pump activity",
+    "nl": "Bedrijfsstatus"
+  },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": true,
+  "values": [
+    {
+      "id": "off",
+      "title": {
+        "en": "Off",
+        "nl": "Uit"
+      }
+    },
+    {
+      "id": "idle",
+      "title": {
+        "en": "Standby",
+        "nl": "Stand-by"
+      }
+    },
+    {
+      "id": "heat",
+      "title": {
+        "en": "Heating",
+        "nl": "Verwarmen"
+      }
+    },
+    {
+      "id": "cool",
+      "title": {
+        "en": "Cooling",
+        "nl": "Koelen"
+      }
+    },
+    {
+      "id": "dhw",
+      "title": {
+        "en": "Heating water",
+        "nl": "Tapwater verwarmen"
+      }
+    },
+    {
+      "id": "defrost",
+      "title": {
+        "en": "Defrosting",
+        "nl": "Ontdooien"
+      }
+    }
+  ]
+}

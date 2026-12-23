@@ -1,13 +1,16 @@
 'use strict';
 
 const Homey = require('homey');
-const { isTemperatureSensor, temperatureInCelsius } = require('../../lib/temperature');
+
+function validTemperature(value) {
+  return Number.isFinite(value) && value >= -50 && value <= 60;
+}
 
 module.exports = class HeishaPanelDevice extends Homey.Device {
   async onInit() {
     this.stopped = false;
-    this.sensorId = this.getStoreValue('temperature_sensor_id') ?? '';
-    this.generation = 0;
+    if (this.hasCapability('temperature_sensor_name')) await this.removeCapability('temperature_sensor_name');
+    if (this.getStoreValue('temperature_sensor_id') != null) await this.unsetStoreValue('temperature_sensor_id');
     this.work = Promise.resolve();
     this.registerCapabilityListener('target_temperature', async value => {
       this.homey.app.mqtt.update(this, 'target_temperature', value);
@@ -29,7 +32,10 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
     this.homey.app.mqtt.register(this, this.getCapabilityValue('target_temperature'));
     this.homey.app.mqtt.heishamon.attach(this);
     this.logAction(`Started; target ${this.getCapabilityValue('target_temperature')} °C`);
-    await this.refreshTemperature();
+    const shared = this.getStoreValue('shared_temperature');
+    this.homey.app.mqtt.update(this, 'temperature', validTemperature(shared) ? shared : null);
+    await this.work;
+    await this.updateWarning();
     this.scheduleRefresh();
   }
 
@@ -43,20 +49,47 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
     process.stderr.write(`${new Date().toISOString()} ${line}\n`);
   }
 
-  async updateMeasuredTemperature(temperature) {
-    const previous = this.getCapabilityValue('measure_temperature');
-    await this.setCapabilityValue('measure_temperature', temperature);
-    await this.setCapabilityValue('measure_temperature.room', temperature);
-    this.homey.app.mqtt.update(this, 'temperature', temperature);
-    if (previous !== temperature) {
-      this.logAction(temperature === null ? 'Room temperature cleared; no valid reading' : `Room temperature updated: ${temperature} °C`);
+  async triggerFlow(id, tokens = {}) {
+    try {
+      await this.homey.flow.getDeviceTriggerCard(id).trigger(this, tokens);
+    } catch (err) {
+      this.logFailure('Triggering ' + id, err);
     }
   }
 
-  async updateWarning(message) {
+  async updateConnectivity(panelOffline, monitorOffline) {
+    if (this.getCapabilityValue('alarm_connectivity') !== panelOffline) {
+      await this.setCapabilityValue('alarm_connectivity', panelOffline);
+    }
+    const previous = this.getCapabilityValue('alarm_connectivity.heishamon');
+    if (previous === monitorOffline) return;
+    await this.setCapabilityValue('alarm_connectivity.heishamon', monitorOffline);
+    if (monitorOffline === true || (monitorOffline === false && previous === true)) {
+      const id = monitorOffline ? 'heishamon_offline' : 'heishamon_online';
+      await this.triggerFlow(id);
+    }
+  }
+
+  async updateFault(code, retained) {
+    const previous = this.getCapabilityValue('fault_code');
+    const active = code == null ? null : Boolean(code);
+    if (previous !== code) await this.setCapabilityValue('fault_code', code);
+    if (this.getCapabilityValue('alarm_pump_device') !== active) {
+      await this.setCapabilityValue('alarm_pump_device', active);
+    }
+    if (active && !retained && previous !== code) {
+      await this.triggerFlow('heat_pump_fault', { fault_code: code });
+    }
+    await this.updateWarning();
+  }
+
+  async updateWarning() {
+    const fault = this.getCapabilityValue('fault_code');
+    const message = fault ? this.homey.__('device.fault') + ' ' + fault : null;
+    if (this.lastWarning === message) return;
     if (message) await this.setWarning(message);
     else await this.unsetWarning();
-    if (this.lastWarning !== message && (message || this.lastWarning)) {
+    if (message || this.lastWarning) {
       this.logAction(message ? `Warning: ${message}` : 'Warning cleared');
     }
     this.lastWarning = message;
@@ -67,7 +100,6 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
     this.refreshTimer = this.homey.setTimeout(async () => {
       try {
         this.homey.app.mqtt.heishamon.expire();
-        await this.refreshTemperature();
       } catch (err) {
         this.logFailure('Refreshing panel:', err);
       } finally {
@@ -82,110 +114,34 @@ module.exports = class HeishaPanelDevice extends Homey.Device {
     return task;
   }
 
-  async selectTemperatureSensor(id) {
-    return this.configure(id);
+  async shareTemperature(value) {
+    if (!validTemperature(value)) throw new Error(this.homey.__('device.invalidReading'));
+    if (!this.homey.app.mqtt.client) throw new Error(this.homey.__('broker.required'));
+    return this.saveSharedTemperature(value);
   }
 
-  async configure(sensorId) {
-    if (typeof sensorId !== 'string') throw new Error(this.homey.__('device.invalid'));
-    let name = 'none';
-    if (sensorId) {
-      const api = await this.homey.app.getDevicesApi();
-      const sensor = await api.getDevice({ id: sensorId, $cache: false, $updateCache: false });
-      if (!isTemperatureSensor(sensor)) throw new Error(this.homey.__('device.choose'));
-      name = sensor.name || sensorId;
-    }
-    const changed = await this.enqueue(async () => {
+  stopSharingTemperature() {
+    return this.saveSharedTemperature(null);
+  }
+
+  saveSharedTemperature(value) {
+    return this.enqueue(async () => {
       if (this.stopped) throw new Error(this.homey.__('device.stopping'));
-      await this.setStoreValue('temperature_sensor_id', sensorId);
-      if (this.sensorId === sensorId) return false;
-      this.generation++;
-      this.sensorId = sensorId;
-      this.logAction(`Settings saved: room sensor ${name}`);
+      const previous = this.getStoreValue('shared_temperature') ?? null;
+      if (value !== previous) {
+        if (value === null) await this.unsetStoreValue('shared_temperature');
+        else await this.setStoreValue('shared_temperature', value);
+      }
+      this.homey.app.mqtt.update(this, 'temperature', value);
       return true;
     });
-    if (changed) await this.refreshTemperature();
-  }
-
-  refreshTemperature() {
-    return this.enqueue(async () => {
-      if (this.stopped) return;
-      const generation = this.generation;
-      try {
-        if (!this.sensorId) {
-          this.detachSensor();
-          await this.updateMeasuredTemperature(null);
-          await this.setCapabilityValue('temperature_sensor_name', this.homey.__('device.notSelected'));
-          await this.updateWarning(this.homey.__('device.select'));
-          return;
-        }
-        const api = await this.homey.app.getDevicesApi();
-        const sensor = await api.getDevice({ id: this.sensorId, $cache: false, $updateCache: false });
-        if (generation !== this.generation || this.stopped) return;
-        await this.setCapabilityValue('temperature_sensor_name', sensor.name);
-        if (!isTemperatureSensor(sensor) || sensor.available === false || sensor.ready === false) {
-          throw new Error(this.homey.__('device.unavailable'));
-        }
-        const capability = sensor.capabilitiesObj?.measure_temperature;
-        this.sensorUnits = capability?.units;
-        if (!this.subscription || this.sensor?.id !== sensor.id
-          || this.subscriptionGeneration !== generation || this.subscriptionApi !== api) {
-          // Subscribe to the cached live resource, not the fresh polling snapshot.
-          const liveSensor = await api.getDevice({ id: sensor.id });
-          if (generation !== this.generation || this.stopped) return;
-          this.detachSensor();
-          this.sensor = liveSensor;
-          this.subscriptionApi = api;
-          this.subscriptionGeneration = generation;
-          const subscription = liveSensor.makeCapabilityInstance('measure_temperature', value => {
-            this.enqueue(async () => {
-              if (this.stopped || generation !== this.generation || this.sensor !== liveSensor || this.subscription !== subscription) return;
-              const available = isTemperatureSensor(liveSensor) && liveSensor.available !== false && liveSensor.ready !== false;
-              await this.showTemperature(available ? value : null, this.sensorUnits);
-            }).catch(() => {});
-          });
-          this.subscription = subscription;
-          subscription.once?.('destroy', () => {
-            if (this.subscription === subscription) this.subscription = null;
-          });
-          this.logAction(`Listening to room sensor: ${sensor.name} (${sensor.id})`);
-        }
-        await this.showTemperature(capability?.value, capability?.units);
-      } catch (err) {
-        if (generation !== this.generation || this.stopped) return;
-        this.detachSensor();
-        await this.updateMeasuredTemperature(null);
-        await this.updateWarning(this.homey.__('device.check'));
-        this.logFailure('Reading room temperature:', err);
-      }
-    });
-  }
-
-  async showTemperature(value, units) {
-    const temperature = temperatureInCelsius(value, units);
-    await this.updateMeasuredTemperature(temperature);
-    if (temperature === null) {
-      await this.updateWarning(this.homey.__('device.invalidReading'));
-    } else {
-      await this.updateWarning(null);
-    }
-  }
-
-  detachSensor() {
-    if (this.subscription) this.logAction(`Stopped listening to room sensor: ${this.sensor?.name || this.sensorId}`);
-    this.subscription?.destroy();
-    this.subscription = null;
-    this.subscriptionApi = null;
-    this.sensor = null;
   }
 
   async onUninit() {
     const wasStopped = this.stopped;
     this.stopped = true;
     this.homey.app.mqtt.heishamon.detach(this);
-    this.generation++;
     if (this.refreshTimer) this.homey.clearTimeout(this.refreshTimer);
-    this.detachSensor();
     await this.work;
     if (!wasStopped) this.logAction('Stopped');
   }

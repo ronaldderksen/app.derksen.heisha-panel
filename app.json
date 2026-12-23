@@ -13,15 +13,13 @@
     "nl": "Heisha Panel"
   },
   "description": {
-    "en": "Keep your room sensor and touchscreen in sync",
-    "nl": "Houd je kamersensor en touchscreen synchroon"
+    "en": "Set the temperature and track heat pump performance",
+    "nl": "Stel de temperatuur in en volg je warmtepomp"
   },
   "category": [
     "climate"
   ],
-  "permissions": [
-    "homey:manager:api"
-  ],
+  "permissions": [],
   "images": {
     "small": "/assets/images/small.png",
     "large": "/assets/images/large.png",
@@ -37,10 +35,6 @@
       "method": "GET",
       "path": "/configuration"
     },
-    "setTemperatureSensor": {
-      "method": "PUT",
-      "path": "/temperature-sensor"
-    },
     "setConfiguration": {
       "method": "PUT",
       "path": "/configuration"
@@ -50,6 +44,87 @@
   "support": "mailto:ronald@derksen-it.nl",
   "flow": {
     "triggers": [
+      {
+        "title": {
+          "en": "Defrosting ended",
+          "nl": "Het ontdooien is afgelopen"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=heisha-panel"
+          }
+        ],
+        "id": "defrost_ended"
+      },
+      {
+        "title": {
+          "en": "Defrosting started",
+          "nl": "Het ontdooien is begonnen"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=heisha-panel"
+          }
+        ],
+        "id": "defrost_started"
+      },
+      {
+        "title": {
+          "en": "A new heat pump fault occurred",
+          "nl": "Er is een nieuwe warmtepompstoring"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=heisha-panel"
+          }
+        ],
+        "tokens": [
+          {
+            "name": "fault_code",
+            "type": "string",
+            "title": {
+              "en": "Fault code",
+              "nl": "Storingscode"
+            },
+            "example": "H62"
+          }
+        ],
+        "id": "heat_pump_fault"
+      },
+      {
+        "title": {
+          "en": "HeishaMon went offline",
+          "nl": "HeishaMon is offline gegaan"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=heisha-panel"
+          }
+        ],
+        "id": "heishamon_offline"
+      },
+      {
+        "title": {
+          "en": "HeishaMon came back online",
+          "nl": "HeishaMon is weer online"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=heisha-panel"
+          }
+        ],
+        "id": "heishamon_online"
+      },
       {
         "title": {
           "en": "The target temperature changed",
@@ -76,6 +151,89 @@
         ],
         "id": "target_temperature_changed"
       }
+    ],
+    "conditions": [
+      {
+        "title": {
+          "en": "The heat pump is !{{defrosting|not defrosting}}",
+          "nl": "De warmtepomp is !{{aan het ontdooien|niet aan het ontdooien}}"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=heisha-panel"
+          }
+        ],
+        "id": "defrost_active"
+      },
+      {
+        "title": {
+          "en": "HeishaMon is !{{online|offline}}",
+          "nl": "HeishaMon is !{{online|offline}}"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=heisha-panel"
+          }
+        ],
+        "id": "heishamon_connected"
+      }
+    ],
+    "actions": [
+      {
+        "title": {
+          "en": "Share a temperature with the panel",
+          "nl": "Deel een temperatuur met het paneel"
+        },
+        "titleFormatted": {
+          "en": "Share [[temperature]] °C with the panel",
+          "nl": "Deel [[temperature]] °C met het paneel"
+        },
+        "hint": {
+          "en": "Use a temperature tag in °C. The last value stays active until you share a new one or stop sharing.",
+          "nl": "Gebruik een temperatuurtag in °C. De laatste waarde blijft actief totdat je een nieuwe deelt of het delen stopt."
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=heisha-panel"
+          },
+          {
+            "type": "number",
+            "name": "temperature",
+            "min": -50,
+            "max": 60,
+            "step": 0.1,
+            "placeholder": {
+              "en": "Temperature in °C",
+              "nl": "Temperatuur in °C"
+            },
+            "title": {
+              "en": "Temperature in °C",
+              "nl": "Temperatuur in °C"
+            }
+          }
+        ],
+        "id": "share_temperature"
+      },
+      {
+        "title": {
+          "en": "Stop sharing the temperature",
+          "nl": "Stop met het delen van de temperatuur"
+        },
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=heisha-panel"
+          }
+        ],
+        "id": "stop_sharing_temperature"
+      }
     ]
   },
   "drivers": [
@@ -85,11 +243,16 @@
         "nl": "Heisha Panel"
       },
       "class": "thermostat",
+      "platforms": [
+        "local"
+      ],
+      "connectivity": [
+        "lan"
+      ],
       "capabilities": [
         "target_temperature",
         "measure_temperature",
         "measure_temperature.room",
-        "temperature_sensor_name",
         "measure_temperature.supply",
         "measure_temperature.return",
         "measure_water_delta",
@@ -97,7 +260,18 @@
         "measure_temperature.tank",
         "measure_water_flow",
         "measure_water_pressure",
-        "measure_compressor_frequency"
+        "measure_compressor_frequency",
+        "alarm_connectivity",
+        "alarm_connectivity.heishamon",
+        "alarm_pump_device",
+        "fault_code",
+        "measure_power",
+        "alarm_running",
+        "alarm_running.defrost",
+        "measure_thermal_power",
+        "measure_cop",
+        "heat_pump_activity",
+        "three_way_valve"
       ],
       "capabilitiesOptions": {
         "measure_temperature.room": {
@@ -140,6 +314,42 @@
             "nl": "Boilertemperatuur"
           },
           "decimals": 2
+        },
+        "alarm_connectivity": {
+          "title": {
+            "en": "Heisha Panel offline",
+            "nl": "Heisha Panel offline"
+          }
+        },
+        "alarm_connectivity.heishamon": {
+          "title": {
+            "en": "HeishaMon offline",
+            "nl": "HeishaMon offline"
+          }
+        },
+        "alarm_pump_device": {
+          "title": {
+            "en": "Heat pump fault",
+            "nl": "Warmtepompstoring"
+          }
+        },
+        "measure_power": {
+          "title": {
+            "en": "Electrical input",
+            "nl": "Elektrisch vermogen"
+          }
+        },
+        "alarm_running": {
+          "title": {
+            "en": "Compressor running",
+            "nl": "Compressor actief"
+          }
+        },
+        "alarm_running.defrost": {
+          "title": {
+            "en": "Defrosting",
+            "nl": "Ontdooien"
+          }
         }
       },
       "images": {
@@ -160,10 +370,78 @@
           "template": "add_devices"
         }
       ],
+      "energy": {
+        "excludedByDefault": true
+      },
       "id": "heisha-panel"
     }
   ],
   "capabilities": {
+    "fault_code": {
+      "type": "string",
+      "title": {
+        "en": "Fault code",
+        "nl": "Storingscode"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor"
+    },
+    "heat_pump_activity": {
+      "type": "enum",
+      "title": {
+        "en": "Heat pump activity",
+        "nl": "Bedrijfsstatus"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "values": [
+        {
+          "id": "off",
+          "title": {
+            "en": "Off",
+            "nl": "Uit"
+          }
+        },
+        {
+          "id": "idle",
+          "title": {
+            "en": "Standby",
+            "nl": "Stand-by"
+          }
+        },
+        {
+          "id": "heat",
+          "title": {
+            "en": "Heating",
+            "nl": "Verwarmen"
+          }
+        },
+        {
+          "id": "cool",
+          "title": {
+            "en": "Cooling",
+            "nl": "Koelen"
+          }
+        },
+        {
+          "id": "dhw",
+          "title": {
+            "en": "Heating water",
+            "nl": "Tapwater verwarmen"
+          }
+        },
+        {
+          "id": "defrost",
+          "title": {
+            "en": "Defrosting",
+            "nl": "Ontdooien"
+          }
+        }
+      ]
+    },
     "measure_compressor_frequency": {
       "type": "number",
       "title": {
@@ -177,6 +455,33 @@
       "getable": true,
       "setable": false,
       "uiComponent": "sensor"
+    },
+    "measure_cop": {
+      "type": "number",
+      "title": {
+        "en": "Instantaneous COP",
+        "nl": "Actuele COP"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "decimals": 2
+    },
+    "measure_thermal_power": {
+      "type": "number",
+      "title": {
+        "en": "Thermal output",
+        "nl": "Thermisch vermogen"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "insights": true,
+      "decimals": 0,
+      "units": {
+        "en": "W"
+      }
     },
     "measure_water_delta": {
       "type": "number",
@@ -220,15 +525,32 @@
       "setable": false,
       "uiComponent": "sensor"
     },
-    "temperature_sensor_name": {
-      "type": "string",
+    "three_way_valve": {
+      "type": "enum",
       "title": {
-        "en": "Room temperature sensor",
-        "nl": "Kamertemperatuursensor"
+        "en": "Three-way valve",
+        "nl": "Driewegklep"
       },
       "getable": true,
       "setable": false,
-      "uiComponent": null
+      "uiComponent": "sensor",
+      "insights": true,
+      "values": [
+        {
+          "id": "space",
+          "title": {
+            "en": "Space heating / cooling",
+            "nl": "CV / koeling"
+          }
+        },
+        {
+          "id": "dhw",
+          "title": {
+            "en": "Hot water",
+            "nl": "Tapwater"
+          }
+        }
+      ]
     }
   }
 }

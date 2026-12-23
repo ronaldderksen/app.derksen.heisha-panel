@@ -1,0 +1,36 @@
+{
+  "title": {
+    "en": "Share a temperature with the panel",
+    "nl": "Deel een temperatuur met het paneel"
+  },
+  "titleFormatted": {
+    "en": "Share [[temperature]] °C with the panel",
+    "nl": "Deel [[temperature]] °C met het paneel"
+  },
+  "hint": {
+    "en": "Use a temperature tag in °C. The last value stays active until you share a new one or stop sharing.",
+    "nl": "Gebruik een temperatuurtag in °C. De laatste waarde blijft actief totdat je een nieuwe deelt of het delen stopt."
+  },
+  "args": [
+    {
+      "type": "device",
+      "name": "device",
+      "filter": "driver_id=heisha-panel"
+    },
+    {
+      "type": "number",
+      "name": "temperature",
+      "min": -50,
+      "max": 60,
+      "step": 0.1,
+      "placeholder": {
+        "en": "Temperature in °C",
+        "nl": "Temperatuur in °C"
+      },
+      "title": {
+        "en": "Temperature in °C",
+        "nl": "Temperatuur in °C"
+      }
+    }
+  ]
+}

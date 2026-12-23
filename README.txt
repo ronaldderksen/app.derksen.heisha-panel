@@ -1,3 +1,3 @@
-Use Homey as a frontend for your Heisha Panel touchscreen. Choose a room sensor in Homey to share its readings with the panel. Adjust the target temperature on either screen and the other follows automatically.
+Set your preferred temperature on the Heisha Panel touchscreen or in Homey. Both screens show the same target and the room temperature used by the panel. You can also use a Flow to share a Homey sensor’s temperature with the panel.
 
-You need an MQTT broker shared with the panel. With HeishaMon you can also check your Panasonic Aquarea heat pump’s water temperatures, flow and pressure. The app sends no commands directly to the heat pump.
+Connect Homey and the panel to the same MQTT broker and select the matching room target topic on the panel. With HeishaMon, you can also see how much power your Panasonic Aquarea heat pump is using and how efficiently it runs. Create a Flow to send you the fault code if something goes wrong.

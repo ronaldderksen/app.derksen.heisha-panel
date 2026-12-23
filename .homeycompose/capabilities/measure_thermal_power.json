@@ -1,0 +1,15 @@
+{
+  "type": "number",
+  "title": {
+    "en": "Thermal output",
+    "nl": "Thermisch vermogen"
+  },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": true,
+  "decimals": 0,
+  "units": {
+    "en": "W"
+  }
+}

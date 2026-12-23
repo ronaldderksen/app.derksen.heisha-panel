@@ -1,0 +1,27 @@
+{
+  "type": "enum",
+  "title": {
+    "en": "Three-way valve",
+    "nl": "Driewegklep"
+  },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor",
+  "insights": true,
+  "values": [
+    {
+      "id": "space",
+      "title": {
+        "en": "Space heating / cooling",
+        "nl": "CV / koeling"
+      }
+    },
+    {
+      "id": "dhw",
+      "title": {
+        "en": "Hot water",
+        "nl": "Tapwater"
+      }
+    }
+  ]
+}

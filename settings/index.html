@@ -10,8 +10,8 @@
   <body class="panel-settings">
     <header class="homey-header">
       <h1 class="homey-title">Heisha Panel</h1>
-      <p class="homey-subtitle" data-i18n="settings.intro">Configure MQTT and the room temperature sensor.</p>
-      <button class="homey-button-secondary" id="reload" type="button" data-i18n="settings.refresh">Refresh devices</button>
+      <p class="homey-subtitle" data-i18n="settings.intro">The thermostat shows the active room temperature from Heisha Panel via MQTT.</p>
+      <button class="homey-button-secondary" id="reload" type="button" data-i18n="settings.refresh">Refresh status</button>
     </header>
     <form id="configuration" class="homey-form settings-form">
       <fieldset class="homey-form-fieldset settings-section" id="mqtt-fields" disabled>
@@ -50,31 +50,13 @@
       </fieldset>
 
       <fieldset class="homey-form-fieldset settings-section">
-        <legend class="homey-form-legend">Heisha Panel</legend>
-        <p class="section-description" data-i18n="settings.selection">Settings for the selected panel.</p>
-        <div class="homey-form-group">
-          <label class="homey-form-label" for="panel" data-i18n="settings.panel">Panel</label>
-          <select class="homey-form-select" id="panel" disabled></select>
-        </div>
-      </fieldset>
-
-      <fieldset class="homey-form-fieldset settings-section">
-        <legend class="homey-form-legend" data-i18n="settings.room">Room temperature</legend>
-        <div class="field-pair device-pair">
-          <div class="homey-form-group">
-            <label class="homey-form-label" for="zone" data-i18n="settings.zone">Sensor zone</label>
-            <select class="homey-form-select" id="zone" disabled></select>
-          </div>
-          <div class="homey-form-group">
-            <label class="homey-form-label" for="sensor" data-i18n="settings.sensor">Room temperature sensor</label>
-            <select class="homey-form-select" id="sensor" disabled></select>
-          </div>
-        </div>
+        <legend class="homey-form-legend" data-i18n="settings.room">Share temperature with the panel (optional)</legend>
+        <p class="section-description" data-i18n="settings.sharingHint">Use the “Share a temperature with the panel” Flow action with a temperature tag in °C. Run the Flow when the temperature changes. The last value stays active until you share a new one or stop sharing. Select the active sensor on the panel.</p>
       </fieldset>
 
       <div class="settings-actions">
         <div class="settings-actions-content">
-          <p id="status" class="settings-status" role="status" aria-live="polite" data-i18n="settings.initial">Loading panels and sensors…</p>
+          <p id="status" class="settings-status" role="status" aria-live="polite" data-i18n="settings.initial">Loading settings…</p>
           <button class="homey-button-primary-full" id="save" type="submit" disabled data-i18n="settings.save">Save all settings</button>
         </div>
       </div>

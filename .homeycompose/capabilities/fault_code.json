@@ -1,0 +1,10 @@
+{
+  "type": "string",
+  "title": {
+    "en": "Fault code",
+    "nl": "Storingscode"
+  },
+  "getable": true,
+  "setable": false,
+  "uiComponent": "sensor"
+}

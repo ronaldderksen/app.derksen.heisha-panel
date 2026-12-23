@@ -1,0 +1,13 @@
+{
+  "title": {
+    "en": "HeishaMon went offline",
+    "nl": "HeishaMon is offline gegaan"
+  },
+  "args": [
+    {
+      "type": "device",
+      "name": "device",
+      "filter": "driver_id=heisha-panel"
+    }
+  ]
+}

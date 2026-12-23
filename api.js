@@ -1,15 +1,10 @@
 'use strict';
 
-const { isTemperatureSensor } = require('./lib/temperature');
 const { DEFAULT_PREFIX } = require('./lib/heishamon');
 const { brokerSettings } = require('./lib/mqtt');
 
 function prepareBroker(homey, input) {
   const previous = homey.settings.get('mqtt');
-  if (input === undefined) {
-    if (!previous?.url) throw new Error(homey.__('broker.required'));
-    return null;
-  }
   const next = brokerSettings(input, previous, key => homey.__(key));
   if (next.url === previous?.url && next.username === previous.username && next.password === previous.password
     && next.prefix === (previous.prefix ?? DEFAULT_PREFIX)) return null;
@@ -37,51 +32,11 @@ function publicBroker(homey) {
 
 module.exports = {
   async getConfiguration({ homey }) {
-    const driver = homey.drivers.getDriver('heisha-panel');
-    const panels = driver.getDevices().map(device => ({
-      id: device.getData().id,
-      name: device.getName(),
-      sensorId: device.getStoreValue('temperature_sensor_id') ?? '',
-    }));
-    const api = await homey.app.getDevicesApi();
-    const [devices, zoneMap] = await Promise.all([
-      api.getDevices({ $cache: false }),
-      homey.app.getZones(),
-    ]);
-    const sensors = Object.values(devices)
-      .filter(isTemperatureSensor)
-      .map(sensor => ({ id: sensor.id, name: sensor.name, available: sensor.available !== false, zoneId: sensor.zone || null }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    const zones = Object.values(zoneMap)
-      .map(zone => ({ id: zone.id, name: zone.name }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-    return { mqtt: publicBroker(homey), panels, sensors, zones };
+    return { mqtt: publicBroker(homey) };
   },
 
   async setConfiguration({ homey, body }) {
-    if (body?.mqtt !== undefined && body.panelId === undefined && body.sensorId === undefined) {
-      return saveBroker(homey, prepareBroker(homey, body.mqtt));
-    }
-    if (!body || typeof body.panelId !== 'string' || typeof body.sensorId !== 'string') {
-      throw new Error(homey.__('device.invalidPanel'));
-    }
-    const device = homey.drivers.getDriver('heisha-panel').getDevices()
-      .find(panel => panel.getData().id === body.panelId);
-    if (!device) throw new Error(homey.__('device.deleted'));
-    const broker = prepareBroker(homey, body.mqtt);
-    await device.configure(body.sensorId);
-    return saveBroker(homey, broker);
-  },
-
-  async setTemperatureSensor({ homey, body }) {
-    if (!body || typeof body.panelId !== 'string' || typeof body.sensorId !== 'string') {
-      throw new Error(homey.__('device.invalidPanel'));
-    }
-    const device = homey.drivers.getDriver('heisha-panel').getDevices()
-      .find(panel => panel.getData().id === body.panelId);
-    if (!device) throw new Error(homey.__('device.deleted'));
-    prepareBroker(homey);
-    await device.selectTemperatureSensor(body.sensorId);
-    return { success: true };
+    if (!body?.mqtt) throw new Error(homey.__('broker.required'));
+    return saveBroker(homey, prepareBroker(homey, body.mqtt));
   },
 };

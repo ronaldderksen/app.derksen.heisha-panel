@@ -12,15 +12,13 @@
     "nl": "Heisha Panel"
   },
   "description": {
-    "en": "Keep your room sensor and touchscreen in sync",
-    "nl": "Houd je kamersensor en touchscreen synchroon"
+    "en": "Set the temperature and track heat pump performance",
+    "nl": "Stel de temperatuur in en volg je warmtepomp"
   },
   "category": [
     "climate"
   ],
-  "permissions": [
-    "homey:manager:api"
-  ],
+  "permissions": [],
   "images": {
     "small": "/assets/images/small.png",
     "large": "/assets/images/large.png",
@@ -35,10 +33,6 @@
     "getConfiguration": {
       "method": "GET",
       "path": "/configuration"
-    },
-    "setTemperatureSensor": {
-      "method": "PUT",
-      "path": "/temperature-sensor"
     },
     "setConfiguration": {
       "method": "PUT",

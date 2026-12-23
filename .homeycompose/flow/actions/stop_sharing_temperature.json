@@ -1,0 +1,13 @@
+{
+  "title": {
+    "en": "Stop sharing the temperature",
+    "nl": "Stop met het delen van de temperatuur"
+  },
+  "args": [
+    {
+      "type": "device",
+      "name": "device",
+      "filter": "driver_id=heisha-panel"
+    }
+  ]
+}
